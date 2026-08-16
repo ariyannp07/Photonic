@@ -9,19 +9,17 @@ Runs entirely on your machine. Nothing is uploaded anywhere.
 
 ## Start it
 
-Two processes. From `~/Projects/photonic`:
-
 ```bash
-.venv/bin/python -m photonic --folder ~/Pictures/Summer26Trip/Istanbul/Remainder
+./photonic ~/Pictures/Summer26Trip/Istanbul/Remainder
 ```
 
-```bash
-cd frontend && npm run dev
-```
+That is the whole thing: it builds the interface if needed, serves it and the
+API from one process, opens your browser, and remembers the folder so next time
+`./photonic` on its own is enough.
 
-Then open **http://localhost:5173**.
-
-To edit a different shoot, point `--folder` somewhere else.
+Running the interface from a separate dev server also works, but is slower in a
+way that matters: it adds a proxy hop and competes for the handful of
+connections a browser allows per origin.
 
 ## Using it
 

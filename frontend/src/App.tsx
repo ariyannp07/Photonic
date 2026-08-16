@@ -50,6 +50,9 @@ export default function App() {
   const rendererRef = useRef<Renderer | null>(null);
   const frameRef = useRef<number | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  /** Which photo the in-memory edit belongs to, so a late autosave cannot
+   *  write it onto whichever photo is open by the time the timer fires. */
+  const editOwnerRef = useRef<string | null>(null);
 
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [images, setImages] = useState<ImageSummary[]>([]);
@@ -127,6 +130,7 @@ export default function App() {
         setProxy(loadedProxy);
         setFullResSize(size);
         setHistory(initHistory(loadedEdit));
+        editOwnerRef.current = currentId;
       } catch (cause) {
         if (!cancelled) {
           setError(cause instanceof Error ? cause.message : "could not open this photo");
@@ -267,6 +271,9 @@ export default function App() {
 
   useEffect(() => {
     if (!currentId || !proxy) return;
+    // Switching photos changes currentId before the new edit has loaded, so a
+    // pending save would write the previous photo's adjustments onto this one.
+    if (editOwnerRef.current !== currentId) return;
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
 
     saveTimerRef.current = window.setTimeout(() => {

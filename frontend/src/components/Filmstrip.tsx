@@ -4,7 +4,7 @@
  * browsable immediately rather than after a hundred full decodes.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { ImageSummary } from "../types";
 
@@ -56,25 +56,53 @@ export function Filmstrip({
   const stripRef = useRef<HTMLDivElement>(null);
   const visibleRef = useRef<Set<string>>(new Set());
 
+  /**
+   * Which frames have been on screen, and therefore may load their thumbnail.
+   *
+   * This is load-bearing for responsiveness, not just tidiness. A browser
+   * allows about six connections per origin; mounting all 111 thumbnails at
+   * once fills that queue, and the 30 MB proxy for the photo you just clicked
+   * ends up behind them. Measured: a proxy fetch goes from 52 ms on an idle
+   * pool to 2630 ms while the strip is loading — and worse as you keep
+   * clicking. Only ever requesting what is visible keeps the pool free.
+   */
+  const [loadable, setLoadable] = useState<Set<string>>(new Set());
+
   useEffect(() => {
     const strip = stripRef.current;
-    if (!strip || !onVisibleChange) return;
+    if (!strip) return;
 
     let timer: number | undefined;
     const observer = new IntersectionObserver(
       (entries) => {
+        let grew = false;
         for (const entry of entries) {
           const id = (entry.target as HTMLElement).dataset.id;
           if (!id) continue;
-          if (entry.isIntersecting) visibleRef.current.add(id);
-          else visibleRef.current.delete(id);
+          if (entry.isIntersecting) {
+            visibleRef.current.add(id);
+            grew = true;
+          } else {
+            visibleRef.current.delete(id);
+          }
         }
+
+        if (grew) {
+          // Once a frame has been seen, keep its thumbnail — re-requesting on
+          // every scroll back would recreate the very stampede this avoids.
+          setLoadable((current) => {
+            const next = new Set(current);
+            for (const id of visibleRef.current) next.add(id);
+            return next.size === current.size ? current : next;
+          });
+        }
+
         // Debounced: scrolling fires this continuously, and the server only
         // needs the resting position.
         window.clearTimeout(timer);
-        timer = window.setTimeout(() => onVisibleChange([...visibleRef.current]), 150);
+        timer = window.setTimeout(() => onVisibleChange?.([...visibleRef.current]), 150);
       },
-      { root: strip, rootMargin: "400px" },
+      { root: strip, rootMargin: "300px" },
     );
 
     for (const frame of strip.querySelectorAll<HTMLElement>("[data-id]")) {
@@ -106,7 +134,11 @@ export function Filmstrip({
             }}
             title={image.id}
           >
-            <img src={api.thumbUrl(image.id)} alt={image.id} loading="lazy" />
+            {loadable.has(image.id) ? (
+              <img src={api.thumbUrl(image.id)} alt={image.id} decoding="async" />
+            ) : (
+              <span className="frame__skeleton" aria-hidden />
+            )}
             <span className="frame__id">
               {image.rating > 0 && <em className="frame__stars">{"★".repeat(image.rating)}</em>}
               {image.id}

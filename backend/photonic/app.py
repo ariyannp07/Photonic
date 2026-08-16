@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import edits_store, export_writer, recipes, vision
 from .catalog import ImageEntry, UnsafeDestination
-from .image_cache import cached_thumbnail, clear_disk_cache, disk_cache_size
+from .image_cache import cached_thumbnail, clear_disk_cache, disk_cache_size, file_key
 from .raw_decode import DecodeError, extract_thumbnail, source_dimensions
 from .schemas import MAX_RATING, Edit, PhotoFlag, Recipe, Sidecar
 from .state import AppState
@@ -44,17 +44,29 @@ TILE_HALO = 128
 SOOC_DISPLAY_LONG_EDGE = 2400
 
 
-def _pixel_response(array: np.ndarray) -> Response:
+def _pixel_response(array: np.ndarray, cache_key: str | None = None) -> Response:
     contiguous = np.ascontiguousarray(array, dtype=np.float16)
     height, width = contiguous.shape[:2]
+    headers = {
+        "X-Width": str(width),
+        "X-Height": str(height),
+    }
+
+    if cache_key is None:
+        headers["Cache-Control"] = "no-store"
+    else:
+        # A proxy is 30 MB and derived from a file that never changes; the key
+        # already folds in mtime and size. Letting the browser keep it means
+        # revisiting a photo costs no transfer at all, which matters because
+        # that transfer otherwise competes with the filmstrip for the handful
+        # of connections a browser allows per origin.
+        headers["Cache-Control"] = "private, max-age=604800"
+        headers["ETag"] = f'"{cache_key}"'
+
     return Response(
         content=contiguous.tobytes(),
         media_type="application/octet-stream",
-        headers={
-            "X-Width": str(width),
-            "X-Height": str(height),
-            "Cache-Control": "no-store",
-        },
+        headers=headers,
     )
 
 
@@ -196,10 +208,25 @@ def create_app(
     # ------------------------------------------------------------------ pixels
 
     @app.get("/api/proxy/{image_id}")
-    def get_proxy(image_id: str, source: str = Query("raw", pattern="^(raw|jpeg)$")) -> Response:
+    def get_proxy(
+        image_id: str,
+        request: Request,
+        source: str = Query("raw", pattern="^(raw|jpeg)$"),
+    ) -> Response:
         entry = require_entry(image_id)
+        path = entry.jpeg_path if (source == "jpeg" and entry.jpeg_path) else entry.primary_path
+
         try:
-            return _pixel_response(state.proxy(entry, use_jpeg=source == "jpeg"))
+            key = file_key(path)
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        # Skip the 30 MB body entirely when the browser already has this proxy.
+        if request.headers.get("if-none-match") == f'"{key}"':
+            return Response(status_code=304, headers={"ETag": f'"{key}"'})
+
+        try:
+            return _pixel_response(state.proxy(entry, use_jpeg=source == "jpeg"), cache_key=key)
         except DecodeError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

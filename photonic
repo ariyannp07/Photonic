@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#
+# Photonic — start the editor.
+#
+#   ./photonic                     edit the folder from last time
+#   ./photonic ~/Pictures/Rome     edit a different folder
+#
+# Serves the built interface and the API from a single process on one port.
+# That is not just convenience: running the interface through a separate dev
+# server puts every request through an extra proxy hop and doubles up on the
+# handful of connections a browser allows per origin, which is what made
+# switching photos crawl.
+
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PORT="${PHOTONIC_PORT:-8765}"
+STATE="$HERE/.last-folder"
+
+FOLDER="${1:-}"
+if [[ -z "$FOLDER" && -f "$STATE" ]]; then
+  FOLDER="$(cat "$STATE")"
+fi
+
+if [[ -z "$FOLDER" ]]; then
+  echo "Photonic — which folder of photos would you like to edit?"
+  echo
+  echo "  ./photonic ~/Pictures/Summer26Trip/Istanbul/Remainder"
+  exit 1
+fi
+
+if [[ ! -d "$FOLDER" ]]; then
+  echo "No such folder: $FOLDER" >&2
+  exit 1
+fi
+
+FOLDER="$(cd "$FOLDER" && pwd)"
+printf '%s' "$FOLDER" > "$STATE"
+
+if [[ ! -x "$HERE/.venv/bin/python" ]]; then
+  echo "Missing $HERE/.venv — see the README for setup." >&2
+  exit 1
+fi
+
+# Build the interface if it is missing or any source is newer than the bundle.
+NEEDS_BUILD=0
+if [[ ! -f "$HERE/frontend/dist/index.html" ]]; then
+  NEEDS_BUILD=1
+elif [[ -n "$(find "$HERE/frontend/src" "$HERE/frontend/index.html" -newer "$HERE/frontend/dist/index.html" -print -quit 2>/dev/null)" ]]; then
+  NEEDS_BUILD=1
+fi
+
+if [[ "$NEEDS_BUILD" == "1" ]]; then
+  echo "Building the interface…"
+  (cd "$HERE/frontend" && npm run build >/dev/null)
+fi
+
+# Free the port if a previous run is still holding it, so restarting never
+# silently leaves the old build serving.
+if EXISTING="$(lsof -ti ":$PORT" 2>/dev/null)"; then
+  if [[ -n "$EXISTING" ]]; then
+    echo "Stopping the previous Photonic on port $PORT…"
+    kill "$EXISTING" 2>/dev/null || true
+    sleep 1
+  fi
+fi
+
+URL="http://127.0.0.1:$PORT"
+echo "Photonic → $URL"
+echo "Editing  → $FOLDER"
+echo "(ctrl-C to stop)"
+
+( sleep 1.5; command -v open >/dev/null && open "$URL" ) &
+
+exec "$HERE/.venv/bin/python" -m photonic --folder "$FOLDER" --port "$PORT"
