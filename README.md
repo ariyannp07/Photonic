@@ -60,11 +60,13 @@ should feel, what you have already tried. It is sent with every request for that
 photo and kept between sessions, and the assistant writes there too. Each mask
 also has its own note, so five radials do not become five mysteries.
 
-**Copy a look across the shoot.** Tick the checkbox on any thumbnail (it appears
-on hover), or use **Select all shown** to take everything the current filter is
-displaying — then `Copy look →`. Each photo gets the look with its exposure
-rebalanced to its own histogram, so the same +0.4 EV that flattered one frame
-doesn't blow out the next. Cmd-click a thumbnail does the same thing.
+**Copy a look across the shoot.** `Copy look →` applies the current photo's
+look to **every photo the filter is showing**, after a confirmation. To be
+selective, tick the checkbox on the thumbnails you want first (or Cmd-click
+them) and the button switches to just those.
+
+Each photo gets the look with its exposure rebalanced to its own histogram, so
+the same +0.4 EV that flattered one frame doesn't blow out the next.
 
 **Rate as you go.** Press `1`–`5` for stars, `P` to pick, `X` to reject, `0` to
 clear. Ratings show on the filmstrip, and the filter bar underneath narrows it

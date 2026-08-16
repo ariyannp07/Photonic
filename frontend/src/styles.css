@@ -455,7 +455,9 @@ hr { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   width: 16px; height: 16px; padding: 0;
   border-radius: 3px; font-size: 10px; line-height: 14px; text-align: center;
   background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.45);
-  color: #fff; opacity: 0; transition: opacity 0.12s ease;
+  /* Always visible. A hover-only affordance is no affordance: it left the
+     Copy look button looking permanently dead. */
+  color: #fff; opacity: 0.55; transition: opacity 0.12s ease;
 }
 .frame:hover .frame__check,
 .frame__check.is-on,

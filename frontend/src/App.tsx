@@ -396,11 +396,32 @@ export default function App() {
   );
 
   const copyLookToSelection = useCallback(async () => {
-    if (!currentId || selection.size === 0) return;
-    setBusy(`Applying look to ${selection.size} photo${selection.size === 1 ? "" : "s"}…`);
+    if (!currentId) return;
+
+    // With nothing ticked, fall back to everything the filter is showing. A
+    // disabled button with no obvious way to enable it is a dead end, and this
+    // is the thing the user almost always means.
+    const targets =
+      selection.size > 0
+        ? [...selection]
+        : applyFilter(images, filter)
+            .map((image) => image.id)
+            .filter((id) => id !== currentId);
+
+    if (targets.length === 0) return;
+
+    if (selection.size === 0) {
+      const ok = window.confirm(
+        `Apply this photo's look to all ${targets.length} photos currently shown?\n\n` +
+          "This replaces their existing adjustments. Tick individual photos first to be selective.",
+      );
+      if (!ok) return;
+    }
+
+    setBusy(`Applying look to ${targets.length} photo${targets.length === 1 ? "" : "s"}…`);
     try {
       await api.saveEdit(currentId, edit);
-      const result = await api.copyLook(currentId, [...selection], true);
+      const result = await api.copyLook(currentId, targets, true);
       setImages(await api.images());
       setSelection(new Set());
       if (result.failed.length > 0) {
@@ -411,7 +432,7 @@ export default function App() {
     } finally {
       setBusy(null);
     }
-  }, [currentId, edit, selection]);
+  }, [currentId, edit, selection, images, filter]);
 
   const runExport = useCallback(
     async (ids: string[], destination: string) => {
@@ -639,14 +660,16 @@ export default function App() {
           <button
             type="button"
             onClick={() => void copyLookToSelection()}
-            disabled={selection.size === 0}
+            disabled={!currentId || busy !== null}
             title={
               selection.size === 0
-                ? "Tick photos in the filmstrip (or ‘Select all shown’) to copy this look onto them"
-                : `Apply this photo's look to ${selection.size} selected photo${selection.size === 1 ? "" : "s"}, matching exposure`
+                ? "Applies to every photo currently shown. Tick photos in the filmstrip to be selective."
+                : `Apply this photo's look to ${selection.size} ticked photo${selection.size === 1 ? "" : "s"}, matching exposure`
             }
           >
-            {selection.size === 0 ? "Copy look → select photos" : `Copy look → ${selection.size}`}
+            {selection.size > 0
+              ? `Copy look → ${selection.size} ticked`
+              : `Copy look → all shown (${Math.max(visibleImages.length - 1, 0)})`}
           </button>
         </div>
       </header>
