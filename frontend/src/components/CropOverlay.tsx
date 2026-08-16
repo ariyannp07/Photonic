@@ -16,6 +16,9 @@ interface CropOverlayProps {
   crop: Crop;
   imageAspect: number;
   lockedRatio: number | null;
+  /** Denser guides while straightening: thirds are too far apart to judge a
+   *  horizon against, and a level line is easiest to see against a near one. */
+  fineGrid?: boolean;
   onChange: (crop: Crop) => void;
   onCommit: () => void;
 }
@@ -32,6 +35,7 @@ export function CropOverlay({
   crop,
   imageAspect,
   lockedRatio,
+  fineGrid = false,
   onChange,
   onCommit,
 }: CropOverlayProps) {
@@ -112,8 +116,12 @@ export function CropOverlay({
   };
 
   const points = corners.map((c) => `${c.x * 100},${c.y * 100}`).join(" ");
-  // Thirds guides, drawn inside the rotated rectangle.
-  const guides = [1 / 3, 2 / 3].flatMap((t) => {
+  // Thirds for framing; an eighth-grid while levelling, so there is always a
+  // line close to the horizon to compare against.
+  const fractions = fineGrid
+    ? [1, 2, 3, 4, 5, 6, 7].map((n) => n / 8)
+    : [1 / 3, 2 / 3];
+  const guides = fractions.flatMap((t) => {
     const top = corners[0]!;
     const topRight = corners[1]!;
     const bottomRight = corners[2]!;
@@ -154,7 +162,7 @@ export function CropOverlay({
           y1={a!.y * 100}
           x2={b!.x * 100}
           y2={b!.y * 100}
-          className="cropoverlay__guide"
+          className={`cropoverlay__guide ${fineGrid ? "is-fine" : ""}`}
         />
       ))}
 

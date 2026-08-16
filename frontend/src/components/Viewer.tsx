@@ -7,10 +7,11 @@
  * and at full export resolution.
  */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { CropOverlay } from "./CropOverlay";
-import { isFullFrame, previewFraming } from "../gl/crop";
+import { StraightenRails } from "./StraightenRails";
+import { constrainCrop, isFullFrame, previewFraming } from "../gl/crop";
 import type { Crop, Edit, Mask } from "../types";
 
 type DragTarget = "move" | "radius-x" | "radius-y" | "rotate" | `poly-${number}` | null;
@@ -60,6 +61,26 @@ export function Viewer({
   const showCropped = !isFullFrame(previewFraming(edit.crop, cropMode));
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragTarget>(null);
+  // A rail is being dragged: worth a denser grid to judge the horizon against.
+  const [straightening, setStraightening] = useState(false);
+
+  /**
+   * The rectangle the photographer actually asked for.
+   *
+   * Straightening shrinks the crop to keep its corners inside the picture, so
+   * naively feeding each new angle the *previous* shrunken rectangle compounds:
+   * sweep out to 10° and back to level and you are left permanently cropped to
+   * 80%, with no way to tell that anything was taken. Every angle is therefore
+   * fitted against this remembered framing rather than against the last frame
+   * of the drag, which makes levelling completely reversible.
+   */
+  const framingRef = useRef<Crop>(edit.crop);
+
+  // Re-baseline when crop mode opens: that is the framing on the table.
+  useEffect(() => {
+    if (cropMode) framingRef.current = edit.crop;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cropMode]);
 
   const toNormalized = useCallback((event: React.PointerEvent) => {
     const rect = surfaceRef.current?.getBoundingClientRect();
@@ -178,13 +199,28 @@ export function Viewer({
         )}
 
         {cropMode && !loading && (
-          <CropOverlay
-            crop={edit.crop}
-            imageAspect={imageAspect}
-            lockedRatio={lockedRatio}
-            onChange={onCropChange}
-            onCommit={onCommit}
-          />
+          <>
+            <CropOverlay
+              crop={edit.crop}
+              imageAspect={imageAspect}
+              lockedRatio={lockedRatio}
+              fineGrid={straightening}
+              onChange={(crop) => {
+                // Dragging the rectangle *is* a new statement of intent.
+                framingRef.current = crop;
+                onCropChange(crop);
+              }}
+              onCommit={onCommit}
+            />
+            <StraightenRails
+              angle={edit.crop.angle}
+              onChange={(angle) =>
+                onCropChange(constrainCrop({ ...framingRef.current, angle }, imageAspect))
+              }
+              onCommit={onCommit}
+              onDraggingChange={setStraightening}
+            />
+          </>
         )}
 
         {selectedMask && !showOriginal && !cropMode && (

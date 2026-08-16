@@ -116,6 +116,70 @@ button.primary { background: var(--accent-dim); border-color: var(--accent); }
   stroke-width: 1; vector-effect: non-scaling-stroke; cursor: grab;
 }
 .cropoverlay__handle.is-active { fill: var(--accent); }
+.cropoverlay__guide.is-fine { stroke: rgba(255, 255, 255, 0.22); }
+
+/* ------------------------------------------------- straightening rails */
+
+/* The rails sit *inside* the picture's edges rather than outside it: the photo
+   is already sized to the viewport, and a control hanging off the outside
+   would either be clipped or shrink the image every time crop mode opened. */
+.rails { position: absolute; inset: 0; pointer-events: none; }
+
+.rail {
+  position: absolute; pointer-events: auto; touch-action: none;
+  background: rgba(12, 13, 15, 0.55);
+  backdrop-filter: blur(3px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+  opacity: 0.75;
+  transition: opacity 120ms ease;
+}
+.rail:hover, .rail.is-active { opacity: 1; }
+
+.rail--horizontal {
+  left: 12%; right: 12%; bottom: 10px; height: 26px; cursor: ew-resize;
+}
+.rail--vertical {
+  top: 12%; bottom: 12%; right: 10px; width: 26px; cursor: ns-resize;
+}
+
+/* Ticks every degree, a taller one every five. Drawn as a repeating gradient
+   so the scale runs the whole range without knowing the rail's length. */
+.rail__ticks { position: absolute; inset: 0; }
+.rail--horizontal .rail__ticks {
+  background-image:
+    repeating-linear-gradient(to right,
+      rgba(255, 255, 255, 0.85) 0 1px, transparent 1px 85px),
+    repeating-linear-gradient(to right,
+      rgba(255, 255, 255, 0.34) 0 1px, transparent 1px 17px);
+  background-size: 85px 14px, 17px 8px;
+  background-position-y: center;
+  background-repeat: repeat-x;
+}
+.rail--vertical .rail__ticks {
+  background-image:
+    repeating-linear-gradient(to bottom,
+      rgba(255, 255, 255, 0.85) 0 1px, transparent 1px 85px),
+    repeating-linear-gradient(to bottom,
+      rgba(255, 255, 255, 0.34) 0 1px, transparent 1px 17px);
+  background-size: 14px 85px, 8px 17px;
+  background-position-x: center;
+  background-repeat: repeat-y;
+}
+
+.rail__centre { position: absolute; background: var(--accent); }
+.rail--horizontal .rail__centre { left: 50%; top: 0; bottom: 0; width: 1px; }
+.rail--vertical .rail__centre { top: 50%; left: 0; right: 0; height: 1px; }
+
+.rail__readout {
+  position: absolute; right: 46px; bottom: 12px;
+  padding: 2px 7px; border-radius: 3px;
+  background: rgba(12, 13, 15, 0.72);
+  color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.rail__readout.is-active { color: var(--accent); }
 
 /* ------------------------------------------------------------------- crop */
 

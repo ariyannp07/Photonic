@@ -40,12 +40,28 @@ and click round the thing you want, so the mask follows the actual shape instead
 of catching the wall behind it. "Limit by brightness" restricts a mask to a tonal range, so
 *brighten her, not the lamp behind her* is one drag plus one slider.
 
-**Rotate and straighten** are two different repairs and the panel keeps them
+**Rotate and straighten** are two different repairs and Photonic keeps them
 apart. `]` and `[` turn the photo a quarter at a time — a pure transpose, not
-one pixel lost, for a frame that is simply the wrong way up. The **Straighten**
-slider is for a horizon that is a degree or two off; that one does resample, and
-the crop shrinks to keep the corners inside the picture. Turning a photo carries
-any crop you already placed round with it rather than resetting it.
+one pixel lost, for a frame that is simply the wrong way up. Turning carries any
+crop you already placed round with it rather than resetting it.
+
+**Straightening** is the other one: for a horizon a degree or two off. Press `C`
+and two rails appear on the picture itself — one along the bottom, one up the
+right side. Drag either; both move the same angle, so you use whichever
+reference the photograph gives you, a sea horizon or the edge of a building.
+The rule is that the edge you grab follows your finger. Pull the bottom rail
+right and the bottom of the frame goes right; pull the side rail down and the
+right edge goes down.
+
+They are geared for the job — a 10px nudge is about a sixth of a degree — and
+the guides thicken to an eighth-grid while you drag, so there is always a line
+near the horizon to judge against. Double-click either rail to go back to level.
+
+Straightening resamples, and the crop shrinks to keep the corners inside the
+picture. That shrink is **reversible**: every angle is fitted against the
+framing you actually asked for, not against the last frame of the drag, so
+sweeping out to 10° and back to level returns the whole frame rather than
+leaving you quietly cropped to 65%.
 
 **Crop** uses the sensor, not a resize. Press `C`, drag the rectangle, pick an
 aspect if you want one, straighten with the slider. The panel shows the true
