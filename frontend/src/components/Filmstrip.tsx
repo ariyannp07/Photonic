@@ -121,19 +121,38 @@ export function Filmstrip({
         const isCurrent = image.id === currentId;
         const isSelected = selection.has(image.id);
         return (
-          <button
+          <div
             key={image.id}
-            type="button"
             data-id={image.id}
+            role="button"
+            tabIndex={0}
             className={`frame ${isCurrent ? "is-current" : ""} ${isSelected ? "is-selected" : ""}`}
             onClick={(event) => {
-              // Cmd/Ctrl-click builds a selection for copying a look across
-              // many frames without leaving the current photo.
+              // Cmd/Ctrl-click still works for anyone who reaches for it, but
+              // the visible checkbox below is what makes selection findable.
               if (event.metaKey || event.ctrlKey) onToggleSelect(image.id);
               else onSelect(image.id);
             }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onSelect(image.id);
+              }
+            }}
             title={image.id}
           >
+            <button
+              type="button"
+              className={`frame__check ${isSelected ? "is-on" : ""}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleSelect(image.id);
+              }}
+              title={isSelected ? "Remove from selection" : "Add to selection"}
+              aria-label={isSelected ? "Remove from selection" : "Add to selection"}
+            >
+              {isSelected ? "✓" : ""}
+            </button>
             {loadable.has(image.id) ? (
               <img src={api.thumbUrl(image.id)} alt={image.id} decoding="async" />
             ) : (
@@ -149,7 +168,7 @@ export function Filmstrip({
               <span className="frame__flag is-reject" title="Rejected">✕</span>
             )}
             {!image.has_raw && <span className="frame__jpeg">JPEG</span>}
-          </button>
+          </div>
         );
       })}
     </div>

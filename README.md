@@ -52,10 +52,11 @@ hold the signs back so they don't blow out". It looks at the photo as it
 currently appears, and moves the sliders. You see exactly which ones moved, and
 one Undo takes back the whole suggestion.
 
-**Copy a look across the shoot.** Cmd-click photos in the filmstrip to select
-them, then `Copy look →`. Each photo gets the look with its exposure rebalanced
-to its own histogram, so the same +0.4 EV that flattered one frame doesn't blow
-out the next.
+**Copy a look across the shoot.** Tick the checkbox on any thumbnail (it appears
+on hover), or use **Select all shown** to take everything the current filter is
+displaying — then `Copy look →`. Each photo gets the look with its exposure
+rebalanced to its own histogram, so the same +0.4 EV that flattered one frame
+doesn't blow out the next. Cmd-click a thumbnail does the same thing.
 
 **Rate as you go.** Press `1`–`5` for stars, `P` to pick, `X` to reject, `0` to
 clear. Ratings show on the filmstrip, and the filter bar underneath narrows it

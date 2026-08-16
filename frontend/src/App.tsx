@@ -619,9 +619,13 @@ export default function App() {
             type="button"
             onClick={() => void copyLookToSelection()}
             disabled={selection.size === 0}
-            title="Apply this photo's look to the selected photos, matching exposure"
+            title={
+              selection.size === 0
+                ? "Tick photos in the filmstrip (or ‘Select all shown’) to copy this look onto them"
+                : `Apply this photo's look to ${selection.size} selected photo${selection.size === 1 ? "" : "s"}, matching exposure`
+            }
           >
-            Copy look → {selection.size || "…"}
+            {selection.size === 0 ? "Copy look → select photos" : `Copy look → ${selection.size}`}
           </button>
         </div>
       </header>
@@ -726,9 +730,19 @@ export default function App() {
               </button>
             );
           })}
+          <span className="filterbar__spacer" />
+
+          <button
+            type="button"
+            onClick={() => setSelection(new Set(visibleImages.map((image) => image.id)))}
+            disabled={visibleImages.length === 0}
+            title="Select every photo currently shown, ready to copy a look onto them"
+          >
+            Select all shown
+          </button>
           {selection.size > 0 && (
-            <button type="button" className="linkbutton" onClick={() => setSelection(new Set())}>
-              Clear selection ({selection.size})
+            <button type="button" onClick={() => setSelection(new Set())}>
+              Clear ({selection.size})
             </button>
           )}
         </div>

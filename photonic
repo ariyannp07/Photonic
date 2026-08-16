@@ -57,11 +57,26 @@ fi
 
 # Free the port if a previous run is still holding it, so restarting never
 # silently leaves the old build serving.
-if EXISTING="$(lsof -ti ":$PORT" 2>/dev/null)"; then
-  if [[ -n "$EXISTING" ]]; then
-    echo "Stopping the previous Photonic on port $PORT…"
-    kill "$EXISTING" 2>/dev/null || true
-    sleep 1
+# lsof can report several pids; each needs killing separately or the whole
+# string is passed as one bogus argument and the port stays busy.
+EXISTING="$(lsof -ti ":$PORT" 2>/dev/null || true)"
+if [[ -n "$EXISTING" ]]; then
+  echo "Stopping the previous Photonic on port $PORT…"
+  while read -r pid; do
+    [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
+  done <<< "$EXISTING"
+
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 0.3
+    [[ -z "$(lsof -ti ":$PORT" 2>/dev/null || true)" ]] && break
+  done
+
+  STUBBORN="$(lsof -ti ":$PORT" 2>/dev/null || true)"
+  if [[ -n "$STUBBORN" ]]; then
+    while read -r pid; do
+      [[ -n "$pid" ]] && kill -9 "$pid" 2>/dev/null || true
+    done <<< "$STUBBORN"
+    sleep 0.5
   fi
 fi
 
