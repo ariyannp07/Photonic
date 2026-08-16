@@ -138,7 +138,10 @@ export interface Crop {
   y: number;
   w: number;
   h: number;
+  /** Straightening, in degrees. Costs a resample. */
   angle: number;
+  /** Quarter turns clockwise, 0–3. Lossless. */
+  turns: number;
 }
 
 export interface Edit {

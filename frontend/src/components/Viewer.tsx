@@ -10,7 +10,7 @@
 import { useCallback, useRef, useState } from "react";
 import { api } from "../api";
 import { CropOverlay } from "./CropOverlay";
-import { isFullFrame } from "../gl/crop";
+import { isFullFrame, previewFraming } from "../gl/crop";
 import type { Crop, Edit, Mask } from "../types";
 
 type DragTarget = "move" | "radius-x" | "radius-y" | "rotate" | `poly-${number}` | null;
@@ -55,8 +55,9 @@ export function Viewer({
   onCropChange,
 }: ViewerProps) {
   // Outside crop mode the viewer shows the cropped result; inside it, the whole
-  // frame, so there is something to drag the rectangle around in.
-  const showCropped = !cropMode && !isFullFrame(edit.crop);
+  // frame, so there is something to drag the rectangle around in. Either way a
+  // rotated photo comes off the 2D canvas, which is where the turn is applied.
+  const showCropped = !isFullFrame(previewFraming(edit.crop, cropMode));
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragTarget>(null);
 

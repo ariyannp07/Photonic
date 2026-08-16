@@ -31,10 +31,11 @@ export const ASPECT_PRESETS = [
 
 export type AspectPresetId = (typeof ASPECT_PRESETS)[number]["id"];
 
-export const FULL_FRAME: Crop = { x: 0, y: 0, w: 1, h: 1, angle: 0 };
+export const FULL_FRAME: Crop = { x: 0, y: 0, w: 1, h: 1, angle: 0, turns: 0 };
 
 export function isFullFrame(crop: Crop): boolean {
   return (
+    crop.turns === 0 &&
     Math.abs(crop.x) < 1e-6 &&
     Math.abs(crop.y) < 1e-6 &&
     Math.abs(crop.w - 1) < 1e-6 &&
@@ -43,10 +44,70 @@ export function isFullFrame(crop: Crop): boolean {
   );
 }
 
+/**
+ * The frame the photographer is looking at.
+ *
+ * A quarter turn swaps width for height, and everything downstream — the crop
+ * rectangle, the aspect presets, the output size — is expressed in the turned
+ * frame rather than in the sensor's. A portrait shot held sideways should
+ * behave like a portrait once you have stood it up.
+ */
+export function rotatedSize(
+  width: number,
+  height: number,
+  turns: number,
+): { width: number; height: number } {
+  return turns % 2 === 0 ? { width, height } : { width: height, height: width };
+}
+
+export function rotatedAspect(width: number, height: number, turns: number): number {
+  const size = rotatedSize(width, height, turns);
+  return size.height > 0 ? size.width / size.height : 1.5;
+}
+
+/**
+ * Turn the picture, taking any existing crop with it.
+ *
+ * Rotating must not throw away framing you have already chosen, so the
+ * rectangle is carried into the new orientation rather than reset. A crop of
+ * her face stays on her face.
+ */
+export function rotateCrop(crop: Crop, quarterTurns: number): Crop {
+  const steps = ((quarterTurns % 4) + 4) % 4;
+  let next = crop;
+
+  for (let step = 0; step < steps; step++) {
+    next = {
+      ...next,
+      // One turn clockwise: the old top-left corner becomes the new top-right.
+      x: 1 - next.y - next.h,
+      y: next.x,
+      w: next.h,
+      h: next.w,
+    };
+  }
+
+  return { ...next, turns: (((crop.turns + steps) % 4) + 4) % 4 };
+}
+
+/**
+ * What the preview should be framed to.
+ *
+ * Inside crop mode you need the whole picture to drag a rectangle around in —
+ * but it still has to be the *rotated* picture, or the rectangle you drag would
+ * be placed on a frame you cannot see. Outside crop mode you get the final
+ * framing. Both the render step and the viewer ask this one question, so the
+ * canvas that is drawn and the canvas that is shown can never disagree.
+ */
+export function previewFraming(crop: Crop, cropMode: boolean): Crop {
+  return cropMode ? { ...FULL_FRAME, turns: crop.turns } : crop;
+}
+
 /** Pixel dimensions of the exported file for this crop. */
 export function cropOutputSize(crop: Crop, sourceWidth: number, sourceHeight: number): OutputSize {
-  const width = Math.max(1, Math.round(crop.w * sourceWidth));
-  const height = Math.max(1, Math.round(crop.h * sourceHeight));
+  const frame = rotatedSize(sourceWidth, sourceHeight, crop.turns);
+  const width = Math.max(1, Math.round(crop.w * frame.width));
+  const height = Math.max(1, Math.round(crop.h * frame.height));
   return { width, height, megapixels: (width * height) / 1e6 };
 }
 
@@ -135,8 +196,14 @@ export function constrainCrop(crop: Crop, imageAspect: number): Crop {
   return snapCrop(at(low));
 }
 
-/** A crop of the given aspect ratio, centred and as large as will fit. */
-export function cropForAspect(ratio: number, imageAspect: number, angle: number): Crop {
+/** A crop of the given aspect ratio, centred and as large as will fit.
+ *  `imageAspect` is the aspect of the frame *after* rotation. */
+export function cropForAspect(
+  ratio: number,
+  imageAspect: number,
+  angle: number,
+  turns = 0,
+): Crop {
   // Ratio is width:height in real proportions; convert to normalized units.
   const normalized = ratio / imageAspect;
 
@@ -147,7 +214,7 @@ export function cropForAspect(ratio: number, imageAspect: number, angle: number)
     w = h * normalized;
   }
 
-  return constrainCrop({ x: (1 - w) / 2, y: (1 - h) / 2, w, h, angle }, imageAspect);
+  return constrainCrop({ x: (1 - w) / 2, y: (1 - h) / 2, w, h, angle, turns }, imageAspect);
 }
 
 /**
@@ -161,9 +228,16 @@ export function cropSourceBounds(
   sourceWidth: number,
   sourceHeight: number,
 ): { left: number; top: number; right: number; bottom: number } {
-  const corners = cropCorners(crop, sourceWidth / sourceHeight);
-  const xs = corners.map((corner) => corner.x * sourceWidth);
-  const ys = corners.map((corner) => corner.y * sourceHeight);
+  const frame = rotatedSize(sourceWidth, sourceHeight, crop.turns);
+  const corners = cropCorners(crop, frame.width / frame.height);
+
+  // Corners are in the turned frame; tiles are stored in the sensor's, so the
+  // rotation has to be undone before a tile can be skipped by position.
+  const source = corners.map((corner) =>
+    unturnPoint(corner.x * frame.width, corner.y * frame.height, crop.turns, sourceWidth, sourceHeight),
+  );
+  const xs = source.map((point) => point.x);
+  const ys = source.map((point) => point.y);
 
   return {
     left: Math.floor(Math.min(...xs)),
@@ -171,6 +245,57 @@ export function cropSourceBounds(
     right: Math.ceil(Math.max(...xs)),
     bottom: Math.ceil(Math.max(...ys)),
   };
+}
+
+/** A point in the turned frame, expressed back in sensor pixels. */
+function unturnPoint(
+  x: number,
+  y: number,
+  turns: number,
+  sourceWidth: number,
+  sourceHeight: number,
+): { x: number; y: number } {
+  switch (((turns % 4) + 4) % 4) {
+    case 1:
+      return { x: y, y: sourceHeight - x };
+    case 2:
+      return { x: sourceWidth - x, y: sourceHeight - y };
+    case 3:
+      return { x: sourceWidth - y, y: x };
+    default:
+      return { x, y };
+  }
+}
+
+/**
+ * Set up a canvas transform that draws sensor pixels into the turned frame.
+ *
+ * Quarter turns are exact: no interpolation, no resampling, every output pixel
+ * is a source pixel moved. Only `angle` costs anything.
+ */
+function applyQuarterTurn(
+  target: CanvasRenderingContext2D,
+  turns: number,
+  sourceWidth: number,
+  sourceHeight: number,
+): void {
+  const quarter = Math.PI / 2;
+  switch (((turns % 4) + 4) % 4) {
+    case 1:
+      target.translate(sourceHeight, 0);
+      target.rotate(quarter);
+      break;
+    case 2:
+      target.translate(sourceWidth, sourceHeight);
+      target.rotate(2 * quarter);
+      break;
+    case 3:
+      target.translate(0, sourceWidth);
+      target.rotate(3 * quarter);
+      break;
+    default:
+      break;
+  }
 }
 
 /**
@@ -188,8 +313,11 @@ export function drawCropped(
   targetWidth: number,
   targetHeight: number,
 ): void {
-  const centreX = (crop.x + crop.w / 2) * sourceWidth;
-  const centreY = (crop.y + crop.h / 2) * sourceHeight;
+  // The crop rectangle describes the turned frame, so the centre it is measured
+  // from is in turned pixels too.
+  const frame = rotatedSize(sourceWidth, sourceHeight, crop.turns);
+  const centreX = (crop.x + crop.w / 2) * frame.width;
+  const centreY = (crop.y + crop.h / 2) * frame.height;
 
   target.save();
   target.imageSmoothingEnabled = true;
@@ -198,12 +326,13 @@ export function drawCropped(
 
   // Scale covers the preview case, where the render is proxy-sized but the
   // target is drawn at whatever size the screen needs.
-  const scale = targetWidth / (crop.w * sourceWidth);
+  const scale = targetWidth / (crop.w * frame.width);
 
   target.translate(targetWidth / 2, targetHeight / 2);
   target.scale(scale, scale);
   target.rotate((-crop.angle * Math.PI) / 180);
   target.translate(-centreX, -centreY);
+  applyQuarterTurn(target, crop.turns, sourceWidth, sourceHeight);
   target.drawImage(source, 0, 0, sourceWidth, sourceHeight);
   target.restore();
 }

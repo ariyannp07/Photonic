@@ -40,6 +40,13 @@ and click round the thing you want, so the mask follows the actual shape instead
 of catching the wall behind it. "Limit by brightness" restricts a mask to a tonal range, so
 *brighten her, not the lamp behind her* is one drag plus one slider.
 
+**Rotate and straighten** are two different repairs and the panel keeps them
+apart. `]` and `[` turn the photo a quarter at a time — a pure transpose, not
+one pixel lost, for a frame that is simply the wrong way up. The **Straighten**
+slider is for a horizon that is a degree or two off; that one does resample, and
+the crop shrinks to keep the corners inside the picture. Turning a photo carries
+any crop you already placed round with it rather than resetting it.
+
 **Crop** uses the sensor, not a resize. Press `C`, drag the rectangle, pick an
 aspect if you want one, straighten with the slider. The panel shows the true
 output resolution as you drag, because that is the point: on a 40MP frame you
@@ -101,6 +108,7 @@ the end rather than stopping the run.
 | `1`–`5` / `0` | Rate / clear rating |
 | `P` / `X` | Pick / reject |
 | `C` | Crop mode |
+| `]` / `[` | Rotate right / left (90°, lossless) |
 | `←` `→` | Previous / next photo |
 | `⌘Z` / `⇧⌘Z` | Undo / redo |
 | Double-click a slider | Reset it |

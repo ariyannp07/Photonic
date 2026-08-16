@@ -90,7 +90,7 @@ describe("chatSuggestions", () => {
   it("mentions the crop once you have made one", () => {
     const cropped: Edit = {
       ...neutralEdit(),
-      crop: { x: 0.1, y: 0.1, w: 0.5, h: 0.5, angle: 0 },
+      crop: { x: 0.1, y: 0.1, w: 0.5, h: 0.5, angle: 0, turns: 0 },
     };
     expect(chatSuggestions(context({ edit: cropped })).some((l) => l.includes("crop"))).toBe(true);
     expect(chatSuggestions(context()).some((line) => line.includes("crop"))).toBe(false);

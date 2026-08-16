@@ -64,7 +64,7 @@ export function neutralEdit(): Edit {
     source: "raw",
     globals: neutralGlobals(),
     masks: [],
-    crop: { x: 0, y: 0, w: 1, h: 1, angle: 0 },
+    crop: { x: 0, y: 0, w: 1, h: 1, angle: 0, turns: 0 },
     recipe: null,
   };
 }

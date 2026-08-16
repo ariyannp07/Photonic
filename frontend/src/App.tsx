@@ -27,6 +27,10 @@ import {
   cropOutputSize,
   drawCropped,
   isFullFrame,
+  previewFraming,
+  rotateCrop,
+  rotatedAspect,
+  constrainCrop,
   type AspectPresetId,
 } from "./gl/crop";
 import { exportFullResolution } from "./gl/exportTiled";
@@ -245,11 +249,14 @@ export default function App() {
       try {
         renderer.render(showOriginal ? neutralEdit() : edit, { showMask: showMaskOverlay });
 
-        // Mirror the export's crop step onto the preview canvas, using the same
-        // helper, so the framing on screen is the framing on disk.
+        // Mirror the export's rotate-and-crop step onto the preview canvas,
+        // using the same helper, so the framing on screen is the framing on
+        // disk. In crop mode this still runs when the photo is rotated: the
+        // rectangle has to be dragged on the picture as it now stands.
+        const framing = previewFraming(edit.crop, cropMode);
         const cropCanvas = cropCanvasRef.current;
-        if (cropCanvas && !cropMode && !isFullFrame(edit.crop)) {
-          const size = cropOutputSize(edit.crop, proxy.width, proxy.height);
+        if (cropCanvas && !isFullFrame(framing)) {
+          const size = cropOutputSize(framing, proxy.width, proxy.height);
           if (cropCanvas.width !== size.width || cropCanvas.height !== size.height) {
             cropCanvas.width = size.width;
             cropCanvas.height = size.height;
@@ -258,7 +265,7 @@ export default function App() {
           if (ctx) {
             drawCropped(
               renderer.canvas,
-              edit.crop,
+              framing,
               proxy.width,
               proxy.height,
               ctx,
@@ -539,6 +546,22 @@ export default function App() {
     [images, filter, currentId],
   );
 
+  /** Turn the photo, carrying any crop into the new orientation with it. */
+  const turnPhoto = useCallback(
+    (quarterTurns: number) => {
+      if (!proxy) return;
+      setHistory((current) => {
+        const rotated = rotateCrop(current.present.crop, quarterTurns);
+        const aspect = rotatedAspect(proxy.width, proxy.height, rotated.turns);
+        return pushDiscrete(current, {
+          ...current.present,
+          crop: constrainCrop(rotated, aspect),
+        });
+      });
+    },
+    [proxy],
+  );
+
   // -------------------------------------------------------------- shortcuts
 
   useEffect(() => {
@@ -564,6 +587,9 @@ export default function App() {
       } else if (event.key.toLowerCase() === "c") {
         event.preventDefault();
         setCropMode((current) => !current);
+      } else if (event.key === "[" || event.key === "]") {
+        event.preventDefault();
+        turnPhoto(event.key === "]" ? 1 : -1);
       } else if (event.key === "ArrowRight") {
         step(1);
       } else if (event.key === "ArrowLeft") {
@@ -581,7 +607,7 @@ export default function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [step, rate, currentImage]);
+  }, [step, rate, currentImage, turnPhoto]);
 
   const selectedMask = edit.masks.find((mask) => mask.id === selectedMaskId) ?? null;
 
@@ -592,7 +618,11 @@ export default function App() {
   // Stable identity so the filmstrip's observer is not torn down every render.
   const handleVisibleChange = useCallback((ids: string[]) => api.prioritise(ids), []);
 
-  const imageAspect = proxy ? proxy.width / proxy.height : 1.5;
+  // Everything spatial downstream — the crop rectangle, the aspect locks, the
+  // overlay — works in the frame after rotation, not the sensor's.
+  const imageAspect = proxy
+    ? rotatedAspect(proxy.width, proxy.height, edit.crop.turns)
+    : 1.5;
   const preset = ASPECT_PRESETS.find((item) => item.id === aspectPreset);
   const lockedRatio =
     aspectPreset === "original" ? imageAspect : (preset?.ratio ?? null);
@@ -720,7 +750,7 @@ export default function App() {
           loading={loadingImage}
           cropCanvasRef={cropCanvasRef}
           cropMode={cropMode}
-          imageAspect={proxy ? proxy.width / proxy.height : 1.5}
+          imageAspect={imageAspect}
           lockedRatio={lockedRatio}
           onChange={applyEdit}
           onCommit={commit}

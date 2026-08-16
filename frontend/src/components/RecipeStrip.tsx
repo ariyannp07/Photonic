@@ -79,7 +79,7 @@ export function RecipeStrip({
             // Preview with the recipe's own masks, or the tile would advertise
             // a look the photo will not actually get.
             masks: recipe.masks ?? [],
-            crop: { x: 0, y: 0, w: 1, h: 1, angle: 0 },
+            crop: { x: 0, y: 0, w: 1, h: 1, angle: 0, turns: 0 },
             recipe: recipe.id,
           };
           renderer.render(preview);

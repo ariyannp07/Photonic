@@ -135,6 +135,9 @@ button.primary { background: var(--accent-dim); border-color: var(--accent); }
 .cropper__size span { font-size: 11px; color: var(--muted); }
 .cropper__aspects { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .cropper__aspects button { font-size: 11px; padding: 3px 7px; }
+.cropper__turns { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.cropper__turns button { font-size: 11px; padding: 3px 9px; }
+.cropper__turnhint { margin-left: auto; font-size: 10.5px; color: var(--muted); }
 .cropper__actions { margin-top: 8px; }
 .cropper__warn { color: #e0b45f; font-size: 11px; margin: 8px 0 0; }
 

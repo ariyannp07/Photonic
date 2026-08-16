@@ -221,7 +221,16 @@ class Mask(Frozen):
 
 
 class Crop(Frozen):
-    """Crop rectangle in normalized image coordinates.
+    """Crop, rotation and straightening, in normalized image coordinates.
+
+    Two separate ideas about angle live here. `turns` is a quarter turn — a
+    lossless transpose of the pixels, for a photo that is simply the wrong way
+    up. `angle` is straightening — a real resample of a degree or two, for a
+    horizon that is not level. Keeping them apart means levelling a horizon
+    never costs the quality a 90° rotation should not cost.
+
+    x/y/w/h describe the rectangle *after* the quarter turn, which is the frame
+    the photographer is looking at while they drag it.
 
     Values are *clamped* rather than rejected. Geometry arriving from the
     browser carries floating-point noise — a full-frame crop computes an origin
@@ -235,6 +244,9 @@ class Crop(Frozen):
     w: float = 1.0
     h: float = 1.0
     angle: float = Field(default=0.0, ge=-45.0, le=45.0)
+    # Quarter turns clockwise, 0–3. Absent from sidecars written before rotation
+    # existed, which is exactly why it defaults rather than being required.
+    turns: int = Field(default=0, ge=0, le=3)
 
     @field_validator("x", "y", mode="before")
     @classmethod
@@ -245,6 +257,13 @@ class Crop(Frozen):
     @classmethod
     def _clamp_size(cls, value: float) -> float:
         return min(max(float(value), 1e-4), 1.0)
+
+    @field_validator("turns", mode="before")
+    @classmethod
+    def _wrap_turns(cls, value: int) -> int:
+        # Rotation is cyclic, so four rights are none and one left is three
+        # rights. Wrapping is the meaning of the field, not leniency.
+        return int(value) % 4
 
 
 # Bumped when the sidecar layout changes incompatibly.
