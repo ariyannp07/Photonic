@@ -55,6 +55,12 @@ background", "warm the lamps only". It sees the photo as it currently looks
 one you already have ("cooler still"), or remove one. You see exactly what moved
 and one Undo takes back the whole suggestion.
 
+The prompts offered under the box are about *this* frame, not a fixed list:
+they name the masks actually on the photo, and they read the photo's own
+histogram, so a blown-out group shot offers to hold the highlights back while a
+dark doorway offers to open the shadows. They change as you edit — lift the
+exposure and the "too dark" line stops being offered.
+
 Under the chat is a **Notes** box for that photo — what the picture is, how it
 should feel, what you have already tried. It is sent with every request for that
 photo and kept between sessions, and the assistant writes there too. Each mask

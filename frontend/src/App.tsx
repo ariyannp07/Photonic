@@ -6,6 +6,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type AppConfig } from "./api";
+import { chatSuggestions } from "./chatSuggestions";
+import { analyseTone, readTone } from "./photoTone";
 import { ChatBox } from "./components/ChatBox";
 import {
   applyFilter,
@@ -304,6 +306,28 @@ export default function App() {
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     };
   }, [edit, currentId, proxy]);
+
+  // ------------------------------------------------------- chat suggestions
+
+  // Measured once per photo; the reading below then tracks the exposure slider,
+  // so a frame you have already lifted stops being described as too dark.
+  const tone = useMemo(() => (proxy ? analyseTone(proxy) : null), [proxy]);
+  const toneReading = useMemo(
+    () => (tone ? readTone(tone, edit.globals.exposure) : null),
+    [tone, edit.globals.exposure],
+  );
+
+  const suggestions = useMemo(
+    () =>
+      chatSuggestions({
+        edit: currentId ? edit : null,
+        tone: toneReading,
+        notes,
+        recipeName: recipes.find((recipe) => recipe.id === edit.recipe)?.name ?? null,
+        portrait: proxy ? proxy.height > proxy.width : false,
+      }),
+    [currentId, edit, toneReading, notes, recipes, proxy],
+  );
 
   // ----------------------------------------------------------------- actions
 
@@ -720,6 +744,7 @@ export default function App() {
             key={currentId ?? "none"}
             disabled={!currentId || busy !== null}
             notes={notes}
+            suggestions={suggestions}
             onSend={runChat}
             onUndo={() => setHistory(undo)}
             onNotesChange={saveNotes}

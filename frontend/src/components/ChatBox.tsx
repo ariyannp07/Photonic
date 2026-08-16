@@ -13,19 +13,21 @@ import type { ChatResult } from "../types";
 interface ChatBoxProps {
   disabled: boolean;
   notes: string;
+  /** Prompts derived from this photograph — see chatSuggestions.ts. */
+  suggestions: string[];
   onSend: (request: string) => Promise<ChatResult>;
   onUndo: () => void;
   onNotesChange: (notes: string) => void;
 }
 
-const EXAMPLES = [
-  "brighten her face without lifting the background",
-  "hold the sky down, open up the foreground",
-  "warm the lamps only, don't let them blow out",
-  "make that face mask a bit cooler",
-];
-
-export function ChatBox({ disabled, notes, onSend, onUndo, onNotesChange }: ChatBoxProps) {
+export function ChatBox({
+  disabled,
+  notes,
+  suggestions,
+  onSend,
+  onUndo,
+  onNotesChange,
+}: ChatBoxProps) {
   const [request, setRequest] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ChatResult | null>(null);
@@ -73,11 +75,16 @@ export function ChatBox({ disabled, notes, onSend, onUndo, onNotesChange }: Chat
         </button>
       </form>
 
-      {!result && !error && !busy && (
+      {!result && !error && !busy && suggestions.length > 0 && (
         <div className="chat__examples">
-          {EXAMPLES.map((example) => (
-            <button key={example} type="button" onClick={() => void submit(example)} disabled={disabled}>
-              {example}
+          {suggestions.map((suggestion) => (
+            <button
+              key={suggestion}
+              type="button"
+              onClick={() => void submit(suggestion)}
+              disabled={disabled}
+            >
+              {suggestion}
             </button>
           ))}
         </div>
