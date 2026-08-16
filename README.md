@@ -170,7 +170,7 @@ Measured on an M2 with a 40MP Fujifilm RAF:
 
 | | |
 |---|---|
-| Open a photo, first time ever | ~1.7 s |
+| Open a photo, first time ever | ~2.4 s |
 | Open any cached photo | **~40 ms** |
 | Move a slider | ~2 ms (GPU, every frame) |
 | Chat suggestion | ~12 s |
@@ -182,7 +182,7 @@ a disk cache, and on opening a folder the rest of it is decoded in the
 background; the filmstrip reports which frames are on screen so those go first.
 A progress chip in the title bar shows how far along that is.
 
-A 111-image folder takes about 75 seconds to warm completely, after which any
+A 111-image folder takes about two minutes to warm completely, after which any
 photo opens in ~40 ms **in any order**, including after restarting Photonic.
 While a first-time decode is running, the filmstrip thumbnail stands in so the
 switch never shows a blank frame.
@@ -211,10 +211,13 @@ cd frontend && npm test
   painting UI yet. Radial and Graduated masks work fully.
 - **Crop edge handles.** Corners and whole-rectangle dragging work; there are no
   midpoint edge handles yet.
-- **Preview vs export sharpening.** The preview decodes at half size with a
-  faster demosaic; the export uses full AHD. Tone and colour are identical, and
-  sharpening radii scale with resolution, but fine detail renders slightly
-  differently — the same tradeoff darktable's own preview makes.
+- **Preview vs export sharpening.** Both decode the full frame; the preview
+  uses LibRaw's cheapest interpolation and downscales to 2400px, the export
+  uses AHD at full size. Averaging ~10 sensor pixels into each preview pixel
+  hides almost all of the difference — measured at about 2 levels out of 255
+  against the export's own rendering — but the two are not bit-identical.
+  Zooming past 100% magnifies the 2400px proxy, so fine detail goes soft there;
+  the exported file is unaffected.
 - **Chat costs usage.** Each request is one Opus call against your Claude Code
   subscription. MCP servers and project settings are disabled for the call,
   which roughly halves the tokens a default invocation would use.

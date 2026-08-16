@@ -15,6 +15,7 @@ from .catalog import ImageEntry, scan_folder
 from .image_cache import (
     file_key,
     full_cache,
+    prune_stale_proxies,
     proxy_cache,
     proxy_disk_path,
     read_disk_proxy,
@@ -34,6 +35,7 @@ class AppState:
         self.folder = folder.expanduser().resolve()
         self._entries: dict[str, ImageEntry] = {}
         self._lock = threading.RLock()
+        prune_stale_proxies(self.folder)
         self.refresh()
 
     def refresh(self) -> list[ImageEntry]:

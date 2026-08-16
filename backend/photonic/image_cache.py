@@ -44,7 +44,10 @@ FULL_CACHE_SIZE = 1
 
 # Bumped when the decode settings or proxy size change, so stale cache files are
 # ignored rather than silently rendering with yesterday's pipeline.
-PROXY_CACHE_VERSION = 1
+# Bumped when the decode changes, so cached proxies from an older, worse
+# decode are ignored rather than silently served forever. v2: the proxy is
+# demosaiced at full size and downscaled, instead of half-size demosaiced.
+PROXY_CACHE_VERSION = 2
 
 
 class LRUCache(Generic[T]):
@@ -119,6 +122,30 @@ def proxy_dir(folder: Path) -> Path:
 
 def proxy_disk_path(folder: Path, key: str) -> Path:
     return proxy_dir(folder) / f"{key}-v{PROXY_CACHE_VERSION}.npy"
+
+
+def prune_stale_proxies(folder: Path) -> int:
+    """Delete cached proxies written by an older decode, returning the count.
+
+    Bumping the version makes old files unreachable rather than wrong, so
+    without this they would sit in `.photonic/proxies/` forever — 3 GB of a
+    decode nothing will ever read again. Scoped to that directory and to the
+    `.npy` files this module writes; nothing else is touched.
+    """
+    suffix = f"-v{PROXY_CACHE_VERSION}.npy"
+    removed = 0
+    for path in proxy_dir(folder).glob("*.npy"):
+        if path.name.endswith(suffix):
+            continue
+        try:
+            path.unlink()
+            removed += 1
+        except OSError as exc:
+            logger.warning("could not remove stale proxy %s (%s)", path.name, exc)
+
+    if removed:
+        logger.info("removed %d proxy file(s) from an older decode", removed)
+    return removed
 
 
 def read_disk_proxy(folder: Path, key: str) -> np.ndarray | None:

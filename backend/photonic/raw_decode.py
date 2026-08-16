@@ -3,12 +3,22 @@
 Two decode paths share one set of colour settings so the proxy and the export
 agree on tone and colour:
 
-  * `decode_proxy`  — half-size demosaic, downscaled. ~1.3 s on a 40MP RAF.
+  * `decode_proxy`  — full demosaic, downscaled to 2400px. ~1.9 s on a 40MP RAF.
   * `decode_full`   — full AHD demosaic. ~16.5 s, used only at export time.
 
 Both return linear (gamma 1.0) data with camera white balance applied and
 auto-brightening disabled, which preserves the highlight headroom that makes
 bright, airy renderings hold together instead of clipping.
+
+The proxy used to ask LibRaw for `half_size`, which on this sensor was a false
+economy. The X-T50 is X-Trans: a 6x6 colour filter, not a Bayer quad, so
+"half size" is not a clean 2x2 bin but a crude approximation of one, and the
+result reached 2400px having averaged only ~1.6 sensor pixels per output
+pixel. It looked soft and grainy next to what the file actually holds.
+Decoding in full and letting the Lanczos downscale average ~10 sensor pixels
+per output pixel costs about half a second — once per photo, then cached
+forever — and makes the preview look like the export instead of like a
+thumbnail.
 """
 
 from __future__ import annotations
@@ -69,6 +79,30 @@ def _resize_linear(rgb: np.ndarray, long_edge: int) -> np.ndarray:
     return np.stack(channels, axis=2)
 
 
+def _downscale_u16(rgb16: np.ndarray, long_edge: int) -> np.ndarray:
+    """Lanczos-downscale uint16 linear RGB to float32, one channel at a time.
+
+    Converting a whole 40MP frame to float32 up front costs half a gigabyte per
+    decode, and the background warmer runs two of these at once. Per channel it
+    is a third of that at any moment.
+    """
+    height, width = rgb16.shape[:2]
+    scale = long_edge / max(height, width)
+    if scale >= 1.0:
+        return rgb16.astype(np.float32) / 65535.0
+
+    target = (max(1, round(width * scale)), max(1, round(height * scale)))
+    channels = [
+        np.asarray(
+            Image.fromarray(rgb16[:, :, c].astype(np.float32) / 65535.0, mode="F").resize(
+                target, Image.LANCZOS
+            )
+        )
+        for c in range(rgb16.shape[2])
+    ]
+    return np.stack(channels, axis=2)
+
+
 def _is_raw(path: Path) -> bool:
     return path.suffix.lower() not in {".jpg", ".jpeg"}
 
@@ -98,15 +132,19 @@ def decode_proxy(path: Path, long_edge: int = PROXY_LONG_EDGE) -> np.ndarray:
             return _to_linear_rgba(np.clip(linear * 65535.0, 0, 65535).astype(np.uint16))
 
         with rawpy.imread(str(path)) as raw:
+            # Full frame, cheapest interpolation. The downscale that follows
+            # averages roughly ten sensor pixels into each proxy pixel, which
+            # hides the difference between this and the export's AHD while
+            # costing a tenth of the time — but only because it is given the
+            # whole frame to average.
             rgb16 = raw.postprocess(
-                half_size=True,
                 demosaic_algorithm=rawpy.DemosaicAlgorithm.LINEAR,
                 **_COMMON_KWARGS,
             )
     except (rawpy.LibRawError, OSError, ValueError) as exc:
         raise DecodeError(f"could not decode {path.name}: {exc}") from exc
 
-    linear = _resize_linear(rgb16.astype(np.float32) / 65535.0, long_edge)
+    linear = _downscale_u16(rgb16, long_edge)
     alpha = np.ones((*linear.shape[:2], 1), dtype=np.float32)
     return np.concatenate([linear, alpha], axis=2).astype(np.float16)
 
