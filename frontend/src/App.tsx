@@ -35,7 +35,7 @@ import {
 } from "./gl/crop";
 import { exportFullResolution } from "./gl/exportTiled";
 import { Renderer } from "./gl/renderer";
-import { isEdited, neutralEdit } from "./state/defaults";
+import { adoptCameraJpeg, isEdited, neutralEdit } from "./state/defaults";
 import {
   canRedo,
   canUndo,
@@ -59,6 +59,9 @@ export default function App() {
   /** Which photo the in-memory edit belongs to, so a late autosave cannot
    *  write it onto whichever photo is open by the time the timer fires. */
   const editOwnerRef = useRef<string | null>(null);
+  /** Which original the proxy on screen was decoded from, so switching to the
+   *  camera JPEG and back reloads exactly once each way. */
+  const proxySourceRef = useRef<"raw" | "jpeg">("raw");
 
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [images, setImages] = useState<ImageSummary[]>([]);
@@ -134,9 +137,15 @@ export default function App() {
       setAspectPreset("free");
       setNotes("");
       try {
-        const [loadedProxy, loadedEdit, size, loadedNotes] = await Promise.all([
-          api.proxy(currentId),
-          api.edit(currentId),
+        // The edit comes first because it says which original this photo is
+        // built on. Decoding the RAW when the edit asks for the camera JPEG
+        // would put a different photograph on screen than the export writes.
+        // It is a few milliseconds of JSON ahead of a 15MB read.
+        const loadedEdit = await api.edit(currentId);
+        if (cancelled) return;
+
+        const [loadedProxy, size, loadedNotes] = await Promise.all([
+          api.proxy(currentId, loadedEdit.source),
           api.dimensions(currentId).catch(() => null),
           api.notes(currentId).catch(() => ""),
         ]);
@@ -145,6 +154,7 @@ export default function App() {
         setFullResSize(size);
         setHistory(initHistory(loadedEdit));
         setNotes(loadedNotes);
+        proxySourceRef.current = loadedEdit.source;
         editOwnerRef.current = currentId;
       } catch (cause) {
         if (!cancelled) {
@@ -161,6 +171,41 @@ export default function App() {
       cancelled = true;
     };
   }, [currentId]);
+
+  /**
+   * Swap the decoded original when the edit changes which one it is built on.
+   *
+   * Only fires when you adopt the camera JPEG, or undo back off it — the
+   * initial load already fetched the right one. Without this the preview would
+   * keep showing the RAW while the export wrote the JPEG.
+   */
+  useEffect(() => {
+    if (!currentId || editOwnerRef.current !== currentId) return;
+    if (proxySourceRef.current === edit.source) return;
+
+    let cancelled = false;
+    const wanted = edit.source;
+
+    void (async () => {
+      setLoadingImage(true);
+      try {
+        const loaded = await api.proxy(currentId, wanted);
+        if (cancelled) return;
+        setProxy(loaded);
+        proxySourceRef.current = wanted;
+      } catch (cause) {
+        if (!cancelled) {
+          setError(cause instanceof Error ? cause.message : "could not open that original");
+        }
+      } finally {
+        if (!cancelled) setLoadingImage(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentId, edit.source]);
 
   // Immediate neighbours still get an explicit nudge: arrow-key stepping is the
   // one access pattern worth predicting exactly. Everything else is covered by
@@ -247,7 +292,11 @@ export default function App() {
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = null;
       try {
-        renderer.render(showOriginal ? neutralEdit() : edit, { showMask: showMaskOverlay });
+        // "Original" means without your adjustments — not off a different
+        // original. A photo built on the camera JPEG must still be shown as
+        // that JPEG, or Before would develop it as though it were RAW.
+        const shown = showOriginal ? { ...neutralEdit(), source: edit.source } : edit;
+        renderer.render(shown, { showMask: showMaskOverlay });
 
         // Mirror the export's rotate-and-crop step onto the preview canvas,
         // using the same helper, so the framing on screen is the framing on
@@ -360,6 +409,13 @@ export default function App() {
         recipe: recipe.id,
       }),
     );
+  }, []);
+
+  /** Keep what the camera did. One undo takes it back, masks included. */
+  const keepCameraLook = useCallback(() => {
+    setHistory((current) => pushDiscrete(current, adoptCameraJpeg(current.present)));
+    setSelectedMaskId(null);
+    setCompareMode("none");
   }, []);
 
   const resetAll = useCallback(() => {
@@ -666,24 +722,49 @@ export default function App() {
 
           <span className="topbar__divider" />
 
+          {/* A toggle, not press-and-hold. Holding worked but read as broken:
+              a click — the obvious thing to do to a button — flashed the
+              original for a frame and put it straight back, which looks
+              exactly like nothing happening. Holding still works, on `\`. */}
           <button
             type="button"
-            onMouseDown={() => setShowOriginal(true)}
-            onMouseUp={() => setShowOriginal(false)}
-            onMouseLeave={() => setShowOriginal(false)}
-            title="Hold to see the original ( \ )"
+            className={showOriginal ? "is-active" : ""}
+            onClick={() => {
+              setShowOriginal(!showOriginal);
+              setCompareMode("none");
+            }}
+            disabled={!currentId}
+            title="Show the photo as it came off the camera, before your edits (or hold \ )"
           >
             Before
           </button>
           <button
             type="button"
             className={compareMode === "sooc" ? "is-active" : ""}
-            onClick={() => setCompareMode(compareMode === "sooc" ? "none" : "sooc")}
+            onClick={() => {
+              setCompareMode(compareMode === "sooc" ? "none" : "sooc");
+              setShowOriginal(false);
+            }}
             disabled={!currentImage?.has_jpeg}
-            title="Compare against the camera JPEG"
+            title="Show the camera's own JPEG in full"
           >
             vs Camera
           </button>
+          {compareMode === "sooc" && (
+            <button
+              type="button"
+              className="primary"
+              onClick={keepCameraLook}
+              disabled={edit.source === "jpeg"}
+              title={
+                edit.source === "jpeg"
+                  ? "This photo is already built on the camera JPEG"
+                  : "Build this photo on the camera's JPEG instead of the RAW. Undo takes it back."
+              }
+            >
+              ✓ Keep this
+            </button>
+          )}
 
           <button
             type="button"

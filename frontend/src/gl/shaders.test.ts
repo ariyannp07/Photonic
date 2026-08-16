@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskKindCode, MAX_MASKS } from "./shaders";
+import { maskKindCode, MAX_MASKS, POINT_FRAGMENT_SHADER } from "./shaders";
 import { createMask } from "../state/defaults";
 
 describe("maskKindCode", () => {
@@ -28,5 +28,30 @@ describe("mask limits", () => {
     // MAX_MASKS is unrolled into the GLSL uniform array declarations; if the
     // backend allowed more, the extras would be silently dropped.
     expect(MAX_MASKS).toBe(8);
+  });
+});
+
+describe("base curve and the source it is developing", () => {
+  it("declares the uniform that says whether the source is already rendered", () => {
+    expect(POINT_FRAGMENT_SHADER).toContain("uniform float uFinishedSource");
+  });
+
+  it("bypasses the filmic curve for an already-rendered source", () => {
+    // Measured on DSCF0432: passing the camera JPEG through the RAW base curve
+    // lands 52 levels brighter than the file the camera wrote (186.5 vs 134.2),
+    // because BASELINE_GAIN exists to undo RAW headroom the JPEG never had.
+    // Bypassing gives an exact round trip.
+    const body = POINT_FRAGMENT_SHADER.slice(
+      POINT_FRAGMENT_SHADER.indexOf("vec3 baseCurve"),
+      POINT_FRAGMENT_SHADER.indexOf("vec3 applyContrast"),
+    );
+
+    expect(body).toContain("uFinishedSource");
+    expect(body).toMatch(/mix\(\s*filmic\s*,/);
+  });
+
+  it("still applies the gain on the RAW path", () => {
+    expect(POINT_FRAGMENT_SHADER).toContain("BASELINE_GAIN");
+    expect(POINT_FRAGMENT_SHADER).toContain("const float BASELINE_GAIN = 3.5");
   });
 });

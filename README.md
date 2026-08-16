@@ -97,6 +97,17 @@ them) and the button switches to just those.
 Each photo gets the look with its exposure rebalanced to its own histogram, so
 the same +0.4 EV that flattered one frame doesn't blow out the next.
 
+**Before** and **vs Camera** are both toggles. Before shows the photo without
+your adjustments; vs Camera shows the camera's own JPEG, the whole frame rather
+than half of it — half tells you where two renderings differ, which is not the
+question you are asking. If you decide the camera had it right, **✓ Keep this**
+rebuilds the photo on that JPEG: the adjustments come off, because the camera
+already applied its own and you would otherwise be developing it twice. Your
+crop survives, and one undo takes it back.
+
+Holding `\` still gives a momentary peek at the original without changing any
+toggle.
+
 **Rate as you go.** Press `1`–`5` for stars, `P` to pick, `X` to reject, `0` to
 clear. Ratings show on the filmstrip, and the filter bar underneath narrows it
 to Picked / Rated / Edited / Rejected — arrow keys then step through only what

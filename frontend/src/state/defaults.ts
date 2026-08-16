@@ -153,6 +153,29 @@ export function maskIsNeutral(mask: Mask): boolean {
   return Object.values(mask.adjustments).every((value) => value === 0);
 }
 
+/**
+ * Rebuild this edit on the camera's own JPEG.
+ *
+ * Sometimes the camera's rendering is simply better than anything worth doing
+ * to the RAW, and the honest response is to keep it. Its look is already baked
+ * into those pixels, so the adjustments come off — leaving a +0.5 exposure on
+ * top would apply the same intent twice, and a mask tuned against the RAW
+ * render is aimed at tones that are no longer there.
+ *
+ * The crop survives. Where a picture starts and ends is a separate decision
+ * from how it is rendered, and it would be rude to throw away framing while
+ * answering a question about colour.
+ */
+export function adoptCameraJpeg(edit: Edit): Edit {
+  return {
+    ...edit,
+    source: "jpeg",
+    globals: neutralGlobals(),
+    masks: [],
+    recipe: null,
+  };
+}
+
 /** True when the edit differs from a fresh, unedited image. */
 export function isEdited(edit: Edit): boolean {
   const neutral = neutralGlobals();

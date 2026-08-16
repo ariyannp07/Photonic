@@ -161,6 +161,10 @@ uniform vec2 uTileScale;
 // Aspect of the whole image, not of this tile.
 uniform float uAspect;
 
+// 1 when the source is the camera's own JPEG — an image that has already been
+// rendered — rather than a RAW that still needs to be.
+uniform float uFinishedSource;
+
 ${COMMON}
 
 const float BAND_CENTER[8] = float[8](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 285.0, 325.0);
@@ -187,10 +191,20 @@ const float BASELINE_GAIN = 3.5;
 // Narkowicz ACES filmic fit. Supplies the toe and shoulder that make a linear
 // scene look like a photograph: contrast through the midtones, highlights that
 // roll off instead of clipping flat.
+//
+// It is calibrated for RAW, which decodes about 1.8 stops below the camera's
+// own rendering — hence the gain. A camera JPEG is already a finished
+// photograph that has been through the camera's tone curve, so putting it
+// through this one as well lifts it another 52 levels and washes it out. When
+// the edit is built on the JPEG the curve steps aside entirely, and
+// linear -> display is then an exact round trip back to the file the camera
+// wrote. Which is the whole point of choosing to keep it.
 vec3 baseCurve(vec3 x) {
-  x = max(x * BASELINE_GAIN, 0.0);
+  vec3 linear = max(x, 0.0);
+  vec3 scene = linear * BASELINE_GAIN;
   const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
-  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+  vec3 filmic = clamp((scene * (a * scene + b)) / (scene * (c * scene + d) + e), 0.0, 1.0);
+  return mix(filmic, clamp(linear, 0.0, 1.0), uFinishedSource);
 }
 
 vec3 applyContrast(vec3 c, float amount) {

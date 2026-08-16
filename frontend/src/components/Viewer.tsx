@@ -195,7 +195,18 @@ export function Viewer({
         )}
 
         {compareMode === "sooc" && imageId && (
-          <img className="viewer__compare" src={api.soocUrl(imageId)} alt="Camera JPEG" />
+          <>
+            <img className="viewer__compare" src={api.soocUrl(imageId)} alt="Camera JPEG" />
+            <div className="viewer__overlay-label">Camera JPEG</div>
+          </>
+        )}
+
+        {/* Say so permanently, not just while comparing: which original a
+            photo is built on changes what every slider below is acting on. */}
+        {edit.source === "jpeg" && compareMode !== "sooc" && !cropMode && (
+          <div className="viewer__overlay-label viewer__overlay-label--quiet">
+            Built on the camera JPEG
+          </div>
         )}
 
         {cropMode && !loading && (

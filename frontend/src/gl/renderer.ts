@@ -366,6 +366,9 @@ export class Renderer {
     gl.uniform1i(uniform("uMaskCount"), active.length);
     gl.uniform1i(uniform("uShowMask"), showMask ? 1 : 0);
     gl.uniform1f(uniform("uAspect"), aspect);
+    // A camera JPEG has already been rendered by the camera; a RAW has not.
+    // Applying the base curve to the former would develop it twice.
+    gl.uniform1f(uniform("uFinishedSource"), edit.source === "jpeg" ? 1 : 0);
     gl.uniform1i(uniform("uFlipSource"), flip ? 1 : 0);
     gl.uniform2f(uniform("uTileOffset"), placement.offsetX, placement.offsetY);
     gl.uniform2f(uniform("uTileScale"), placement.scaleX, placement.scaleY);

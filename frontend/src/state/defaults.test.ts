@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  adoptCameraJpeg,
   createMask,
   isEdited,
   maskIsNeutral,
@@ -116,5 +117,47 @@ describe("isEdited", () => {
     // grade_blend defaults to 50 rather than 0; a naive "differs from zero"
     // check would mark every untouched photo as edited.
     expect(isEdited(setGlobal(neutralEdit(), "grade_blend", 50))).toBe(false);
+  });
+});
+
+describe("adoptCameraJpeg", () => {
+  const worked: Parameters<typeof adoptCameraJpeg>[0] = {
+    ...setGlobal(neutralEdit(), "exposure", 0.5),
+    masks: [createMask("radial")],
+    recipe: "golden-hour",
+    crop: { x: 0.1, y: 0.1, w: 0.7, h: 0.7, angle: 1.5, turns: 1 },
+  };
+
+  it("builds the photo on the camera's own file", () => {
+    expect(adoptCameraJpeg(worked).source).toBe("jpeg");
+  });
+
+  it("takes the adjustments off, because the camera already applied its own", () => {
+    // The JPEG has the camera's rendering baked in. Keeping a +0.5 exposure on
+    // top would apply the same intent twice.
+    const adopted = adoptCameraJpeg(worked);
+
+    expect(adopted.globals.exposure).toBe(0);
+    expect(adopted.masks).toEqual([]);
+    expect(adopted.recipe).toBeNull();
+    expect(isEdited(adopted)).toBe(false);
+  });
+
+  it("keeps the framing, which is a separate decision from the rendering", () => {
+    const adopted = adoptCameraJpeg(worked);
+
+    expect(adopted.crop).toEqual(worked.crop);
+    expect(adopted.crop.turns).toBe(1);
+    expect(adopted.crop.angle).toBe(1.5);
+  });
+
+  it("leaves the original alone", () => {
+    const before = JSON.stringify(worked);
+    adoptCameraJpeg(worked);
+    expect(JSON.stringify(worked)).toBe(before);
+  });
+
+  it("is harmless applied twice", () => {
+    expect(adoptCameraJpeg(adoptCameraJpeg(worked))).toEqual(adoptCameraJpeg(worked));
   });
 });

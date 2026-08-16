@@ -231,10 +231,12 @@ button.primary { background: var(--accent-dim); border-color: var(--accent); }
    points, so the cursor should say so. */
 .viewer__handles.is-drawing { pointer-events: all; cursor: crosshair; }
 
+/* The whole frame, not a split. Half a photograph tells you where the two
+   differ; it does not tell you which one you would rather keep, and that is
+   the actual question. */
 .viewer__compare {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: contain; clip-path: inset(0 0 0 50%);
-  border-left: 1px solid rgba(255, 255, 255, 0.5);
+  object-fit: contain;
 }
 .viewer__overlay-label,
 .viewer__busy {
@@ -242,6 +244,9 @@ button.primary { background: var(--accent-dim); border-color: var(--accent); }
   background: rgba(0, 0, 0, 0.72); padding: 4px 9px;
   border-radius: var(--radius); font-size: 11px; line-height: 1.4;
 }
+/* A standing fact about the photo rather than a mode you are holding open, so
+   it states itself without competing with the picture. */
+.viewer__overlay-label--quiet { background: rgba(0, 0, 0, 0.45); color: var(--muted); }
 .viewer__busy { top: auto; bottom: 10px; }
 .viewer__empty { color: var(--muted); }
 
