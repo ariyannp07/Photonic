@@ -219,6 +219,26 @@ class Edit(Frozen):
     recipe: str | None = None
 
 
+MAX_RATING = 5
+
+# "reject" survives as a marker rather than deleting anything — the point of a
+# non-destructive editor is that nothing is thrown away on a first pass.
+PhotoFlag = Literal["none", "pick", "reject"]
+
+
+class Sidecar(Frozen):
+    """Everything stored for one photo.
+
+    Rating and flag are deliberately *not* part of `Edit`. They describe the
+    photograph, not how to render it, and folding them in would mean copying a
+    look across a selection also stamped its rating onto every frame.
+    """
+
+    edit: Edit = Field(default_factory=Edit)
+    rating: int = Field(default=0, ge=0, le=MAX_RATING)
+    flag: PhotoFlag = "none"
+
+
 class Recipe(Frozen):
     """A named, reusable look.
 

@@ -145,11 +145,17 @@ export interface Recipe {
   builtin: boolean;
 }
 
+export type PhotoFlag = "none" | "pick" | "reject";
+
+export const MAX_RATING = 5;
+
 export interface ImageSummary {
   id: string;
   has_raw: boolean;
   has_jpeg: boolean;
   edited: boolean;
+  rating: number;
+  flag: PhotoFlag;
 }
 
 export interface ProxyImage {

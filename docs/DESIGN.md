@@ -205,6 +205,25 @@ regression guard in `exportTiled.test.ts` asserts continuity in image space
 instead: the last core pixel of one tile and the first of the next must map to
 adjacent image UVs.
 
+## Ratings
+
+Ratings and flags live in the same sidecar as the edit but are **not** part of
+`Edit`. They describe the photograph, not how to render it, and folding them in
+would mean copying a look across a selection also stamped the source's rating
+onto every frame — silently destroying a cull. `Sidecar` wraps the two, and
+`save_edit` / `save_rating` each preserve the other half.
+
+The rating goes in the standard `xmp:Rating` attribute rather than inside
+Photonic's JSON blob, so other XMP-aware tools read it as a rating.
+
+`reject` marks a frame; it never deletes anything. Rejected frames are excluded
+from the star-threshold and "Everything" export scopes — a later decision to cut
+should outrank an earlier rating — but an explicit selection still wins, because
+picking a frame by hand is a deliberate instruction.
+
+Resetting an edit keeps the rating. Selection decisions are made across a whole
+shoot, and clearing one photo's adjustments should not quietly discard that.
+
 ## Crop
 
 Cropping a 40MP frame should behave like the sensor headroom it is: take a third

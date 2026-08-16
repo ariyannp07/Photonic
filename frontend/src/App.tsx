@@ -7,7 +7,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type AppConfig } from "./api";
 import { ChatBox } from "./components/ChatBox";
-import { Filmstrip } from "./components/Filmstrip";
+import {
+  applyFilter,
+  Filmstrip,
+  FILTERS,
+  type FilmstripFilter,
+} from "./components/Filmstrip";
+import { ExportPanel, type BatchProgress } from "./components/ExportPanel";
+import { StarRating } from "./components/StarRating";
 import { MaskPanel } from "./components/MaskPanel";
 import { RecipeStrip } from "./components/RecipeStrip";
 import { SliderPanel } from "./components/SliderPanel";
@@ -33,7 +40,7 @@ import {
   undo,
   type HistoryState,
 } from "./state/history";
-import type { Edit, ImageSummary, ProxyImage, Recipe } from "./types";
+import type { Edit, ImageSummary, PhotoFlag, ProxyImage, Recipe } from "./types";
 
 const AUTOSAVE_DELAY_MS = 700;
 
@@ -66,6 +73,10 @@ export default function App() {
   // you are looking at on screen.
   const [loadingImage, setLoadingImage] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [filter, setFilter] = useState<FilmstripFilter>("all");
+  const [batch, setBatch] = useState<BatchProgress | null>(null);
+  const [failures, setFailures] = useState<{ id: string; error: string }[]>([]);
+  const cancelBatchRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const edit = history.present;
@@ -352,35 +363,84 @@ export default function App() {
   }, [currentId, edit, selection]);
 
   const runExport = useCallback(
-    async (ids: string[]) => {
-      if (ids.length === 0) return;
-      try {
-        for (const [index, id] of ids.entries()) {
+    async (ids: string[], destination: string) => {
+      if (ids.length === 0 || batch !== null) return;
+
+      cancelBatchRef.current = false;
+      setFailures([]);
+      const collected: { id: string; error: string }[] = [];
+
+      for (const [index, id] of ids.entries()) {
+        if (cancelBatchRef.current) break;
+        setBatch({ done: index, total: ids.length, currentId: id, detail: "decoding" });
+
+        try {
+          // Use the in-memory edit for the open photo so an unsaved change is
+          // never silently dropped from a batch.
           const target = id === currentId ? edit : await api.edit(id);
           await exportFullResolution(id, target, {
+            destination,
             onProgress: (progress) =>
-              setBusy(
-                `Exporting ${id} (${index + 1}/${ids.length}) — tile ${progress.tile}/${progress.tiles}`,
-              ),
+              setBatch({
+                done: index,
+                total: ids.length,
+                currentId: id,
+                detail:
+                  progress.phase === "rendering"
+                    ? `tile ${progress.tile}/${progress.tiles}`
+                    : progress.phase,
+              }),
+          });
+        } catch (cause) {
+          // One bad frame must not cost the rest of the batch.
+          collected.push({
+            id,
+            error: cause instanceof Error ? cause.message : "export failed",
           });
         }
-        setBusy(null);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "export failed");
-        setBusy(null);
+      }
+
+      setBatch(null);
+      setFailures(collected);
+      if (collected.length === 0) {
+        setError(null);
       }
     },
-    [currentId, edit],
+    [batch, currentId, edit],
+  );
+
+  const rate = useCallback(
+    async (change: { rating?: number; flag?: PhotoFlag }) => {
+      if (!currentId) return;
+      // Update locally first: rating a run of photos should feel immediate.
+      setImages((current) =>
+        current.map((image) =>
+          image.id === currentId ? { ...image, ...change } : image,
+        ),
+      );
+      try {
+        const saved = await api.setRating(currentId, change);
+        setImages((current) =>
+          current.map((image) => (image.id === currentId ? { ...image, ...saved } : image)),
+        );
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "could not save the rating");
+      }
+    },
+    [currentId],
   );
 
   const step = useCallback(
     (delta: number) => {
-      if (images.length === 0) return;
-      const index = images.findIndex((image) => image.id === currentId);
-      const next = images[Math.min(Math.max(index + delta, 0), images.length - 1)];
+      // Step through what is on screen, so a filter actually narrows the pass.
+      const strip = applyFilter(images, filter);
+      if (strip.length === 0) return;
+
+      const index = strip.findIndex((image) => image.id === currentId);
+      const next = strip[Math.min(Math.max(index + delta, 0), strip.length - 1)];
       if (next) setCurrentId(next.id);
     },
-    [images, currentId],
+    [images, filter, currentId],
   );
 
   // -------------------------------------------------------------- shortcuts
@@ -396,6 +456,15 @@ export default function App() {
       } else if (event.key === "\\") {
         event.preventDefault();
         setShowOriginal(true);
+      } else if (event.key >= "0" && event.key <= "5") {
+        event.preventDefault();
+        void rate({ rating: Number(event.key) });
+      } else if (event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        void rate({ flag: currentImage?.flag === "pick" ? "none" : "pick" });
+      } else if (event.key.toLowerCase() === "x") {
+        event.preventDefault();
+        void rate({ flag: currentImage?.flag === "reject" ? "none" : "reject" });
       } else if (event.key.toLowerCase() === "c") {
         event.preventDefault();
         setCropMode((current) => !current);
@@ -416,12 +485,14 @@ export default function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [step]);
+  }, [step, rate, currentImage]);
 
   const selectedMask = edit.masks.find((mask) => mask.id === selectedMaskId) ?? null;
 
   // The aspect the crop rectangle is held to while dragging, in real
   // proportions. "Original" resolves against the photo rather than a constant.
+  const visibleImages = useMemo(() => applyFilter(images, filter), [images, filter]);
+
   const imageAspect = proxy ? proxy.width / proxy.height : 1.5;
   const preset = ASPECT_PRESETS.find((item) => item.id === aspectPreset);
   const lockedRatio =
@@ -436,6 +507,16 @@ export default function App() {
         </div>
 
         <div className="topbar__actions">
+          <StarRating
+            rating={currentImage?.rating ?? 0}
+            flag={currentImage?.flag ?? "none"}
+            disabled={!currentId}
+            onRate={(rating) => void rate({ rating })}
+            onFlag={(flag) => void rate({ flag })}
+          />
+
+          <span className="topbar__divider" />
+
           <button type="button" onClick={() => setHistory(undo)} disabled={!canUndo(history)}>
             Undo
           </button>
@@ -501,21 +582,6 @@ export default function App() {
           >
             Copy look → {selection.size || "…"}
           </button>
-          <button
-            type="button"
-            className="primary"
-            onClick={() => void runExport(currentId ? [currentId] : [])}
-            disabled={!currentId || busy !== null}
-          >
-            Export
-          </button>
-          <button
-            type="button"
-            onClick={() => void runExport([...selection])}
-            disabled={selection.size === 0 || busy !== null}
-          >
-            Export {selection.size || ""}
-          </button>
         </div>
       </header>
 
@@ -565,6 +631,18 @@ export default function App() {
             onUndo={() => setHistory(undo)}
           />
 
+          <ExportPanel
+            images={images}
+            currentId={currentId}
+            selection={selection}
+            progress={batch}
+            failures={failures}
+            onExport={(ids, destination) => void runExport(ids, destination)}
+            onCancel={() => {
+              cancelBatchRef.current = true;
+            }}
+          />
+
           <CropPanel
             edit={edit}
             sourceWidth={fullResSize?.width ?? proxy?.width ?? 0}
@@ -592,8 +670,30 @@ export default function App() {
       </main>
 
       <footer className="bottombar">
+        <div className="filterbar">
+          {FILTERS.map((option) => {
+            const count = applyFilter(images, option.id).length;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                className={filter === option.id ? "is-active" : ""}
+                onClick={() => setFilter(option.id)}
+                disabled={count === 0 && option.id !== "all"}
+              >
+                {option.label} <em>{count}</em>
+              </button>
+            );
+          })}
+          {selection.size > 0 && (
+            <button type="button" className="linkbutton" onClick={() => setSelection(new Set())}>
+              Clear selection ({selection.size})
+            </button>
+          )}
+        </div>
+
         <Filmstrip
-          images={images}
+          images={visibleImages}
           currentId={currentId}
           selection={selection}
           onSelect={setCurrentId}

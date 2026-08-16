@@ -81,11 +81,21 @@ def test_edit_round_trips_through_the_api(client: TestClient) -> None:
 
 
 def test_saving_an_edit_marks_the_image_edited(client: TestClient) -> None:
-    client.put("/api/edit/SHOT0001", json=Edit().model_dump(mode="json"))
+    edit = Edit(globals=GlobalParams(exposure=0.4))
+    client.put("/api/edit/SHOT0001", json=edit.model_dump(mode="json"))
 
     images = {item["id"]: item for item in client.get("/api/images").json()}
     assert images["SHOT0001"]["edited"] is True
     assert images["SHOT0002"]["edited"] is False
+
+
+def test_saving_neutral_parameters_is_not_an_edit(client: TestClient) -> None:
+    """Opening a photo autosaves its untouched state; that should not light up
+    the Edited badge on every frame you merely looked at."""
+    client.put("/api/edit/SHOT0001", json=Edit().model_dump(mode="json"))
+
+    images = {item["id"]: item for item in client.get("/api/images").json()}
+    assert images["SHOT0001"]["edited"] is False
 
 
 def test_invalid_edit_is_rejected(client: TestClient) -> None:

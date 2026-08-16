@@ -61,8 +61,9 @@ def write_export(
     jpeg_bytes: bytes,
     source_jpeg: Path | None = None,
     overwrite: bool = False,
+    destination: str | None = None,
 ) -> Path:
-    """Write `jpeg_bytes` into the folder's Exported/ directory.
+    """Write `jpeg_bytes` into an export directory inside the photo folder.
 
     With `overwrite=False` an existing file is kept and a numbered variant is
     written instead, so re-exporting never destroys an earlier result.
@@ -70,7 +71,7 @@ def write_export(
     if not jpeg_bytes:
         raise ValueError("refusing to write an empty export")
 
-    directory = export_dir(folder)
+    directory = export_dir(folder, destination)
     target = directory / f"{image_id}.jpg" if overwrite else _unique_path(directory, image_id)
 
     payload = jpeg_bytes

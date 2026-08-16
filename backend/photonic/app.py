@@ -22,10 +22,10 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, Field, ValidationError
 
 from . import edits_store, export_writer, recipes, vision
-from .catalog import ImageEntry
+from .catalog import ImageEntry, UnsafeDestination
 from .image_cache import cached_thumbnail
 from .raw_decode import DecodeError, extract_thumbnail, source_dimensions
-from .schemas import Edit, Recipe
+from .schemas import MAX_RATING, Edit, PhotoFlag, Recipe, Sidecar
 from .state import AppState
 
 logger = logging.getLogger(__name__)
@@ -72,6 +72,13 @@ class ImageSummary(BaseModel):
     has_raw: bool
     has_jpeg: bool
     edited: bool
+    rating: int = 0
+    flag: str = "none"
+
+
+class RatingRequest(BaseModel):
+    rating: int | None = Field(default=None, ge=0, le=MAX_RATING)
+    flag: PhotoFlag | None = None
 
 
 class CopyLookRequest(BaseModel):
@@ -110,16 +117,25 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
 
     @app.get("/api/images", response_model=list[ImageSummary])
     def list_images() -> list[ImageSummary]:
-        edited = edits_store.edited_ids(state.folder)
-        return [
-            ImageSummary(
+        # One pass over the sidecars rather than one read per image, so the
+        # filmstrip stays cheap to refresh after every rating keystroke.
+        stored = edits_store.load_all(state.folder)
+        neutral = Edit()
+
+        def summarise(entry: ImageEntry) -> ImageSummary:
+            sidecar = stored.get(entry.id, Sidecar())
+            return ImageSummary(
                 id=entry.id,
                 has_raw=entry.has_raw,
                 has_jpeg=entry.jpeg_path is not None,
-                edited=entry.id in edited,
+                # Rating a photo writes a sidecar too, so presence of a file is
+                # not evidence of an edit — compare the parameters themselves.
+                edited=sidecar.edit != neutral,
+                rating=sidecar.rating,
+                flag=sidecar.flag,
             )
-            for entry in state.entries
-        ]
+
+        return [summarise(entry) for entry in state.entries]
 
     @app.post("/api/refresh", response_model=list[ImageSummary])
     def refresh() -> list[ImageSummary]:
@@ -286,6 +302,27 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
         require_entry(image_id)
         return {"deleted": edits_store.delete_edit(state.folder, image_id)}
 
+    # ----------------------------------------------------------------- rating
+
+    @app.get("/api/rating/{image_id}")
+    def get_rating(image_id: str) -> dict:
+        require_entry(image_id)
+        sidecar = edits_store.load_sidecar(state.folder, image_id)
+        return {"rating": sidecar.rating, "flag": sidecar.flag}
+
+    @app.put("/api/rating/{image_id}")
+    def put_rating(image_id: str, request: RatingRequest) -> dict:
+        """Set a photo's rating and/or flag, leaving its edit untouched."""
+        entry = require_entry(image_id)
+        updated = edits_store.save_rating(
+            state.folder,
+            image_id,
+            rating=request.rating,
+            flag=request.flag,
+            source_name=entry.primary_path.name,
+        )
+        return {"rating": updated.rating, "flag": updated.flag}
+
     # ----------------------------------------------------------------- recipes
 
     @app.get("/api/recipes", response_model=list[Recipe])
@@ -395,6 +432,7 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
         image_id: str,
         jpeg: UploadFile = File(...),
         overwrite: bool = Form(False),
+        destination: str = Form(""),
     ) -> dict:
         entry = require_entry(image_id)
         payload = await jpeg.read()
@@ -403,8 +441,15 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
 
         try:
             path = export_writer.write_export(
-                state.folder, image_id, payload, entry.jpeg_path, overwrite=overwrite
+                state.folder,
+                image_id,
+                payload,
+                entry.jpeg_path,
+                overwrite=overwrite,
+                destination=destination or None,
             )
+        except UnsafeDestination as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 

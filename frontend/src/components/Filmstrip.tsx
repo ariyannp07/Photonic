@@ -7,6 +7,32 @@
 import { api } from "../api";
 import type { ImageSummary } from "../types";
 
+export type FilmstripFilter = "all" | "picked" | "rated" | "edited" | "rejected";
+
+export const FILTERS: { id: FilmstripFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "picked", label: "Picked" },
+  { id: "rated", label: "Rated" },
+  { id: "edited", label: "Edited" },
+  { id: "rejected", label: "Rejected" },
+];
+
+export function applyFilter(images: ImageSummary[], filter: FilmstripFilter): ImageSummary[] {
+  switch (filter) {
+    case "picked":
+      return images.filter((image) => image.flag === "pick");
+    case "rated":
+      return images.filter((image) => image.rating > 0 && image.flag !== "reject");
+    case "edited":
+      return images.filter((image) => image.edited);
+    case "rejected":
+      return images.filter((image) => image.flag === "reject");
+    case "all":
+      // Rejects stay visible under "All" — the flag is a note, not a deletion.
+      return images;
+  }
+}
+
 interface FilmstripProps {
   images: ImageSummary[];
   currentId: string | null;
@@ -41,8 +67,15 @@ export function Filmstrip({
             title={image.id}
           >
             <img src={api.thumbUrl(image.id)} alt={image.id} loading="lazy" />
-            <span className="frame__id">{image.id}</span>
+            <span className="frame__id">
+              {image.rating > 0 && <em className="frame__stars">{"★".repeat(image.rating)}</em>}
+              {image.id}
+            </span>
             {image.edited && <span className="frame__badge" title="Edited" />}
+            {image.flag === "pick" && <span className="frame__flag is-pick" title="Picked">✓</span>}
+            {image.flag === "reject" && (
+              <span className="frame__flag is-reject" title="Rejected">✕</span>
+            )}
             {!image.has_raw && <span className="frame__jpeg">JPEG</span>}
           </button>
         );

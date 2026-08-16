@@ -73,6 +73,7 @@ export async function exportFullResolution(
   edit: Edit,
   options: {
     overwrite?: boolean;
+    destination?: string;
     onProgress?: (progress: ExportProgress) => void;
     signal?: AbortSignal;
   } = {},
@@ -189,7 +190,7 @@ export async function exportFullResolution(
     if (!blob) throw new ExportError("could not encode the exported JPEG");
 
     report("saving", tiles, tiles);
-    const result = await api.export(imageId, blob, overwrite);
+    const result = await api.export(imageId, blob, overwrite, options.destination ?? "");
     return result.path;
   } finally {
     renderer.dispose();

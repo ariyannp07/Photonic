@@ -6,6 +6,7 @@ the UI can show the out-of-camera rendering as a reference alongside the edit.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,7 +85,28 @@ def state_dir(folder: Path) -> Path:
     return path
 
 
-def export_dir(folder: Path) -> Path:
-    path = folder / EXPORT_DIRNAME
+_SAFE_SUBFOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
+
+
+class UnsafeDestination(Exception):
+    """Raised when an export destination would escape the photo folder."""
+
+
+def export_dir(folder: Path, name: str | None = None) -> Path:
+    """The export destination, created on demand.
+
+    `name` is a single directory name under the photo folder, not a path. It is
+    validated rather than merely joined so a crafted value cannot write outside
+    the folder the user opened.
+    """
+    # Blank (or whitespace-only) means "wherever exports normally go".
+    chosen = (name or "").strip() or EXPORT_DIRNAME
+    if not _SAFE_SUBFOLDER.match(chosen):
+        raise UnsafeDestination(f"invalid export folder name: {chosen!r}")
+
+    path = folder / chosen
+    if path.resolve().parent != folder.resolve():
+        raise UnsafeDestination(f"export folder must sit directly inside {folder}")
+
     path.mkdir(parents=True, exist_ok=True)
     return path

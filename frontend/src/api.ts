@@ -1,7 +1,7 @@
 /** Thin client for the Photonic API. Every call surfaces a readable message on
  *  failure so the UI can show the real reason instead of "something broke". */
 
-import type { ChatResult, Edit, ImageSummary, ProxyImage, Recipe } from "./types";
+import type { ChatResult, Edit, ImageSummary, PhotoFlag, ProxyImage, Recipe } from "./types";
 
 export class ApiError extends Error {}
 
@@ -88,6 +88,19 @@ export const api = {
   resetEdit: async (id: string): Promise<void> => {
     const response = await fetch(`/api/edit/${encodeURIComponent(id)}`, { method: "DELETE" });
     if (!response.ok) throw await failure(response, "could not reset edit");
+  },
+
+  setRating: async (
+    id: string,
+    change: { rating?: number; flag?: PhotoFlag },
+  ): Promise<{ rating: number; flag: PhotoFlag }> => {
+    const response = await fetch(`/api/rating/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change),
+    });
+    if (!response.ok) throw await failure(response, "could not save the rating");
+    return await response.json();
   },
 
   recipes: () => getJSON<Recipe[]>("/api/recipes", "could not load recipes"),
@@ -180,10 +193,16 @@ export const api = {
     };
   },
 
-  export: async (id: string, jpeg: Blob, overwrite: boolean): Promise<{ path: string }> => {
+  export: async (
+    id: string,
+    jpeg: Blob,
+    overwrite: boolean,
+    destination = "",
+  ): Promise<{ path: string }> => {
     const form = new FormData();
     form.append("jpeg", jpeg, `${id}.jpg`);
     form.append("overwrite", String(overwrite));
+    form.append("destination", destination);
 
     const response = await fetch(`/api/export/${encodeURIComponent(id)}`, {
       method: "POST",

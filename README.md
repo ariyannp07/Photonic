@@ -59,15 +59,32 @@ them, then `Copy look →`. Each photo gets the look with its exposure rebalance
 to its own histogram, so the same +0.4 EV that flattered one frame doesn't blow
 out the next.
 
-**Export** writes a full-resolution JPEG to `Exported/` next to your photos,
-with all camera EXIF preserved. Existing files are never overwritten — a second
-export becomes `-1`, `-2`, and so on.
+**Rate as you go.** Press `1`–`5` for stars, `P` to pick, `X` to reject, `0` to
+clear. Ratings show on the filmstrip, and the filter bar underneath narrows it
+to Picked / Rated / Edited / Rejected — arrow keys then step through only what
+is showing, so a second pass over your picks is quick. Nothing is ever deleted;
+`reject` is a marker.
+
+Ratings are stored in the standard `xmp:Rating` field, so other XMP-aware tools
+read them as ratings rather than as Photonic's private data.
+
+**Export** writes full-resolution JPEGs with all camera EXIF preserved, and
+existing files are never overwritten — a second export becomes `-1`, `-2`.
+
+For the end of a shoot, the Export panel does the whole batch in one go: choose
+**This photo**, **Selected**, **Picked ✓**, **★★★+**, **★★★★+** or
+**Everything**, name a destination folder, and leave it. Rejected frames are
+excluded from the star and Everything scopes, though an explicit selection still
+wins. Progress is per photo, and a frame that fails is collected and reported at
+the end rather than stopping the run.
 
 ### Keys
 
 | | |
 |---|---|
 | `\` (hold) | See the original |
+| `1`–`5` / `0` | Rate / clear rating |
+| `P` / `X` | Pick / reject |
 | `C` | Crop mode |
 | `←` `→` | Previous / next photo |
 | `⌘Z` / `⇧⌘Z` | Undo / redo |
