@@ -90,6 +90,25 @@ export function cropFitsInside(crop: Crop, imageAspect: number): boolean {
  * already-full-frame crop outside the picture and would leave blank wedges in
  * the export. Shrinking to fit is what every editor does instead.
  */
+/**
+ * Clean up floating-point noise so a crop is always representable.
+ *
+ * The bisection below lands on values like -9.8e-07 for what is arithmetically
+ * zero. That is invisible in the image and fatal at the boundary: the schema
+ * rejects a negative origin, which failed the *entire* edit save, crop and
+ * adjustments together.
+ */
+function snapCrop(crop: Crop): Crop {
+  const clean = (value: number) => (Math.abs(value) < 1e-6 ? 0 : value);
+
+  const w = Math.min(Math.max(clean(crop.w), 1e-4), 1);
+  const h = Math.min(Math.max(clean(crop.h), 1e-4), 1);
+  const x = Math.min(Math.max(clean(crop.x), 0), 1 - w);
+  const y = Math.min(Math.max(clean(crop.y), 0), 1 - h);
+
+  return { ...crop, x, y, w, h };
+}
+
 export function constrainCrop(crop: Crop, imageAspect: number): Crop {
   // Keep the centre inside the frame first, or shrinking cannot rescue it.
   const cx = Math.min(Math.max(crop.x + crop.w / 2, 0), 1);
@@ -105,7 +124,7 @@ export function constrainCrop(crop: Crop, imageAspect: number): Crop {
     y: cy - (crop.h * scale) / 2,
   });
 
-  if (cropFitsInside(at(1), imageAspect)) return at(1);
+  if (cropFitsInside(at(1), imageAspect)) return snapCrop(at(1));
 
   // 24 bisection steps lands well inside single-pixel accuracy on a 40MP frame.
   for (let i = 0; i < 24; i++) {
@@ -113,7 +132,7 @@ export function constrainCrop(crop: Crop, imageAspect: number): Crop {
     if (cropFitsInside(at(mid), imageAspect)) low = mid;
     else high = mid;
   }
-  return at(low);
+  return snapCrop(at(low));
 }
 
 /** A crop of the given aspect ratio, centred and as large as will fit. */

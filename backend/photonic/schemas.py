@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # Slider ranges, also served to the chat agent so it proposes values in-domain.
 # Kept as plain data so the frontend and the agent prompt share one source.
@@ -221,11 +221,30 @@ class Mask(Frozen):
 
 
 class Crop(Frozen):
-    x: float = Field(default=0.0, ge=0.0, le=1.0)
-    y: float = Field(default=0.0, ge=0.0, le=1.0)
-    w: float = Field(default=1.0, gt=0.0, le=1.0)
-    h: float = Field(default=1.0, gt=0.0, le=1.0)
+    """Crop rectangle in normalized image coordinates.
+
+    Values are *clamped* rather than rejected. Geometry arriving from the
+    browser carries floating-point noise — a full-frame crop computes an origin
+    of -9.8e-07 instead of 0 — and rejecting that failed the whole edit save,
+    losing the adjustments along with the crop. A ten-millionth of a pixel is
+    not a validation problem.
+    """
+
+    x: float = 0.0
+    y: float = 0.0
+    w: float = 1.0
+    h: float = 1.0
     angle: float = Field(default=0.0, ge=-45.0, le=45.0)
+
+    @field_validator("x", "y", mode="before")
+    @classmethod
+    def _clamp_origin(cls, value: float) -> float:
+        return min(max(float(value), 0.0), 1.0)
+
+    @field_validator("w", "h", mode="before")
+    @classmethod
+    def _clamp_size(cls, value: float) -> float:
+        return min(max(float(value), 1e-4), 1.0)
 
 
 # Bumped when the sidecar layout changes incompatibly.
