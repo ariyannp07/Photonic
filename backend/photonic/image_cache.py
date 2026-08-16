@@ -23,8 +23,10 @@ from .catalog import state_dir
 
 T = TypeVar("T")
 
-# 8 proxies ≈ 240 MB. Enough to flick between neighbouring shots instantly.
-PROXY_CACHE_SIZE = 8
+# 12 proxies ≈ 360 MB. Sized so stepping back and forth through a run of frames
+# keeps hitting the cache, since a miss costs a ~1.7 s RAW decode while a hit
+# costs ~40 ms.
+PROXY_CACHE_SIZE = 12
 # One full-res frame at a time; a second would be another 321 MB.
 FULL_CACHE_SIZE = 1
 

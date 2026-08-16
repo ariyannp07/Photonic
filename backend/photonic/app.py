@@ -18,7 +18,7 @@ import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field, ValidationError
 
 from . import edits_store, export_writer, recipes, vision
@@ -152,7 +152,9 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
 
         try:
             with Image.open(entry.jpeg_path) as source:
-                image = source.convert("RGB")
+                # Rotate the pixels rather than trusting the tag to survive the
+                # re-encode, so a portrait frame does not come back sideways.
+                image = ImageOps.exif_transpose(source).convert("RGB")
                 image.thumbnail((SOOC_DISPLAY_LONG_EDGE, SOOC_DISPLAY_LONG_EDGE), Image.LANCZOS)
                 buffer = io.BytesIO()
                 image.save(buffer, format="JPEG", quality=90)
@@ -170,6 +172,25 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
             return _pixel_response(state.proxy(entry, use_jpeg=source == "jpeg"))
         except DecodeError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/prefetch/{image_id}")
+    def prefetch(image_id: str) -> dict:
+        """Decode an image into the cache without returning its pixels.
+
+        A cold RAW decode is ~1.7 s and dominates the cost of moving between
+        photos; a cached one is ~40 ms. The UI calls this for the neighbouring
+        frames so stepping through a shoot is instant, and returning nothing
+        keeps it from moving 30 MB per image the browser would discard.
+        """
+        entry = state.entry(image_id)
+        if entry is None:
+            return {"cached": False, "reason": "no such image"}
+        try:
+            state.proxy(entry)
+        except DecodeError as exc:
+            logger.info("prefetch of %s failed: %s", image_id, exc)
+            return {"cached": False, "reason": str(exc)}
+        return {"cached": True}
 
     @app.get("/api/luminance/{image_id}")
     def get_luminance(image_id: str) -> dict:

@@ -61,6 +61,12 @@ export const api = {
     return { width, height, pixels: new Uint16Array(buffer) };
   },
 
+  /** Warm the server's decode cache. Fire-and-forget; failure is not worth
+   *  surfacing because the image will simply decode on demand instead. */
+  prefetch: (id: string): void => {
+    void fetch(`/api/prefetch/${encodeURIComponent(id)}`, { method: "POST" }).catch(() => {});
+  },
+
   edit: (id: string) => getJSON<Edit>(`/api/edit/${encodeURIComponent(id)}`, "could not load edit"),
 
   saveEdit: async (id: string, edit: Edit): Promise<void> => {

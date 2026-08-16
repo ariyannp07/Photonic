@@ -47,6 +47,10 @@ export default function App() {
   const [showOriginal, setShowOriginal] = useState(false);
   const [compareMode, setCompareMode] = useState<"none" | "sooc">("none");
   const [zoom, setZoom] = useState(1);
+  // Distinct from `busy`: only an image decode should hide the canvas behind a
+  // placeholder. An export runs for half a minute and must leave the photo
+  // you are looking at on screen.
+  const [loadingImage, setLoadingImage] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,7 +88,7 @@ export default function App() {
     let cancelled = false;
 
     const load = async () => {
-      setBusy("Decoding RAW…");
+      setLoadingImage(true);
       setError(null);
       setSelectedMaskId(null);
       try {
@@ -101,7 +105,7 @@ export default function App() {
           setProxy(null);
         }
       } finally {
-        if (!cancelled) setBusy(null);
+        if (!cancelled) setLoadingImage(false);
       }
     };
 
@@ -110,6 +114,27 @@ export default function App() {
       cancelled = true;
     };
   }, [currentId]);
+
+  // Warm the neighbours' decodes in the background. A cold RAW decode is ~1.7 s
+  // and a cached one ~40 ms, so this is the difference between stepping through
+  // a shoot and waiting on every frame. Delayed slightly so it never competes
+  // with the photo actually being opened.
+  useEffect(() => {
+    if (!currentId || images.length === 0) return;
+
+    const index = images.findIndex((image) => image.id === currentId);
+    if (index < 0) return;
+
+    const neighbours = [images[index + 1], images[index - 1], images[index + 2]].filter(
+      (image): image is ImageSummary => image !== undefined,
+    );
+
+    const timer = window.setTimeout(() => {
+      for (const neighbour of neighbours) api.prefetch(neighbour.id);
+    }, 400);
+
+    return () => window.clearTimeout(timer);
+  }, [currentId, images]);
 
   // ------------------------------------------------------------------ render
 
@@ -454,6 +479,7 @@ export default function App() {
           compareMode={compareMode}
           zoom={zoom}
           busy={busy}
+          loading={loadingImage}
           onChange={applyEdit}
           onCommit={commit}
         />

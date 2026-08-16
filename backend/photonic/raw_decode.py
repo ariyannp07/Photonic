@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 import rawpy
-from PIL import Image
+from PIL import Image, ImageOps
 
 # Long-edge size of the editing proxy. 2400px is sharp enough to judge an edit
 # on a retina display while keeping the GPU texture at ~30 MB.
@@ -77,10 +77,11 @@ def _decode_jpeg_linear(path: Path) -> np.ndarray:
     """Load a JPEG and linearise it, so JPEG-sourced edits run the same shader.
 
     Inverse sRGB transfer, not a plain 2.2 power, so mid-greys land where the
-    RAW path puts them.
+    RAW path puts them. Orientation is applied here because PIL leaves it in a
+    tag, unlike LibRaw which rotates the pixels.
     """
     with Image.open(path) as img:
-        srgb = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
+        srgb = np.asarray(ImageOps.exif_transpose(img).convert("RGB"), dtype=np.float32) / 255.0
     linear = np.where(
         srgb <= 0.04045,
         srgb / 12.92,
@@ -147,7 +148,11 @@ def extract_thumbnail(path: Path, max_edge: int = 400) -> bytes:
             source = Image.open(path)
 
         with source:
-            image = source.convert("RGB")
+            # LibRaw rotates during postprocess, but PIL does not: it hands back
+            # sensor-orientation pixels with the rotation left in an EXIF tag.
+            # Re-saving drops that tag, so a portrait frame would come back
+            # landscape while the proxy beside it is upright.
+            image = ImageOps.exif_transpose(source).convert("RGB")
             image.thumbnail((max_edge, max_edge), Image.LANCZOS)
             buffer = io.BytesIO()
             image.save(buffer, format="JPEG", quality=82)

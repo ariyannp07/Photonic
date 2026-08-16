@@ -22,6 +22,8 @@ interface ViewerProps {
   compareMode: "none" | "sooc";
   zoom: number;
   busy: string | null;
+  /** An image decode is in flight, so the canvas holds a stale frame. */
+  loading: boolean;
   onChange: (edit: Edit, label: string) => void;
   onCommit: () => void;
 }
@@ -35,6 +37,7 @@ export function Viewer({
   compareMode,
   zoom,
   busy,
+  loading,
   onChange,
   onCommit,
 }: ViewerProps) {
@@ -119,7 +122,15 @@ export function Viewer({
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
       >
-        <canvas ref={canvasRef} className="viewer__canvas" />
+        <canvas ref={canvasRef} className={`viewer__canvas ${loading ? "is-loading" : ""}`} />
+
+        {/* While the RAW decodes, show the embedded thumbnail in its place.
+            The decode takes over a second and cannot be made much faster, but
+            an immediate low-resolution version of the right photo makes the
+            switch feel instant instead of blank. */}
+        {loading && imageId && (
+          <img className="viewer__placeholder" src={api.thumbUrl(imageId)} alt="" aria-hidden />
+        )}
 
         {showOriginal && imageId && (
           <div className="viewer__overlay-label">Original</div>

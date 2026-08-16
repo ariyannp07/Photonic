@@ -92,13 +92,18 @@ Measured on an M2 with a 40MP Fujifilm RAF:
 
 | | |
 |---|---|
-| Open a photo | ~1.3 s |
+| Open a photo, cold | ~1.7 s |
+| Open a photo, prefetched | **~40 ms** |
 | Move a slider | ~2 ms (GPU, every frame) |
 | Chat suggestion | ~12 s |
 | Export one photo | ~35 s |
 
-Opening a photo you've already visited is instant — the last eight decodes stay
-in memory.
+Opening a photo is dominated by the RAW decode, which cannot be made much
+faster. So Photonic decodes the *next* frames in the background while you work
+on the current one, and the last twelve decodes stay in memory. Stepping through
+a shoot with the arrow keys is therefore near-instant rather than a wait per
+frame. While a cold decode is running, the filmstrip thumbnail stands in so the
+switch never shows a blank.
 
 ## Tests
 
