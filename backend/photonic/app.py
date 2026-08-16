@@ -23,10 +23,11 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import edits_store, export_writer, recipes, vision
 from .catalog import ImageEntry, UnsafeDestination
-from .image_cache import cached_thumbnail
+from .image_cache import cached_thumbnail, clear_disk_cache, disk_cache_size
 from .raw_decode import DecodeError, extract_thumbnail, source_dimensions
 from .schemas import MAX_RATING, Edit, PhotoFlag, Recipe, Sidecar
 from .state import AppState
+from .warming import build_warmer
 
 logger = logging.getLogger(__name__)
 
@@ -81,15 +82,28 @@ class RatingRequest(BaseModel):
     flag: PhotoFlag | None = None
 
 
+class PrioritiseRequest(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=500)
+
+
 class CopyLookRequest(BaseModel):
     source_id: str
     target_ids: list[str] = Field(max_length=500)
     match_exposure: bool = True
 
 
-def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
+def create_app(
+    folder: Path,
+    frontend_dist: Path | None = None,
+    warm_on_start: bool = True,
+) -> FastAPI:
     state = AppState(folder)
     app = FastAPI(title="Photonic", version="0.1.0")
+
+    warmer = build_warmer(folder, state)
+    if warm_on_start:
+        warmer.start()
+        warmer.refresh()
 
     def require_entry(image_id: str) -> ImageEntry:
         entry = state.entry(image_id)
@@ -205,13 +219,7 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
 
     @app.post("/api/prefetch/{image_id}")
     def prefetch(image_id: str) -> dict:
-        """Decode an image into the cache without returning its pixels.
-
-        A cold RAW decode is ~1.7 s and dominates the cost of moving between
-        photos; a cached one is ~40 ms. The UI calls this for the neighbouring
-        frames so stepping through a shoot is instant, and returning nothing
-        keeps it from moving 30 MB per image the browser would discard.
-        """
+        """Decode one image into the cache without returning its pixels."""
         entry = state.entry(image_id)
         if entry is None:
             return {"cached": False, "reason": "no such image"}
@@ -221,6 +229,39 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
             logger.info("prefetch of %s failed: %s", image_id, exc)
             return {"cached": False, "reason": str(exc)}
         return {"cached": True}
+
+    # ---------------------------------------------------------------- warming
+
+    @app.get("/api/warm")
+    def warm_status() -> dict:
+        status = warmer.status()
+        count, total_bytes = disk_cache_size(state.folder)
+        return {
+            "total": status.total,
+            "ready": status.ready,
+            "remaining": status.remaining,
+            "running": status.running,
+            "cacheFiles": count,
+            "cacheBytes": total_bytes,
+        }
+
+    @app.post("/api/warm/prioritise")
+    def warm_prioritise(request: PrioritiseRequest) -> dict:
+        """Push the photos currently on screen to the front of the queue.
+
+        Which frames are visible in the filmstrip is the best available
+        prediction of which will be clicked next.
+        """
+        warmer.prioritise(request.ids)
+        return {"queued": len(request.ids)}
+
+    @app.delete("/api/cache")
+    def clear_cache() -> dict:
+        """Reclaim the proxy cache. Photos still open normally afterwards, just
+        with a decode the first time each is seen again."""
+        removed = clear_disk_cache(state.folder)
+        warmer.refresh()
+        return {"removed": removed}
 
     @app.get("/api/luminance/{image_id}")
     def get_luminance(image_id: str) -> dict:

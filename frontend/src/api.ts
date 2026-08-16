@@ -67,6 +67,26 @@ export const api = {
     void fetch(`/api/prefetch/${encodeURIComponent(id)}`, { method: "POST" }).catch(() => {});
   },
 
+  /** Tell the server which photos are on screen so it decodes those first. */
+  prioritise: (ids: string[]): void => {
+    if (ids.length === 0) return;
+    void fetch("/api/warm/prioritise", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    }).catch(() => {});
+  },
+
+  warmStatus: () =>
+    getJSON<{
+      total: number;
+      ready: number;
+      remaining: number;
+      running: boolean;
+      cacheFiles: number;
+      cacheBytes: number;
+    }>("/api/warm", "could not read cache status"),
+
   /** Full-resolution dimensions, read from the RAW header rather than a decode. */
   dimensions: (id: string) =>
     getJSON<{ width: number; height: number; megapixels: number }>(

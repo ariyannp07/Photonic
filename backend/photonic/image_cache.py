@@ -1,17 +1,28 @@
-"""In-memory caches for decoded pixel data.
+"""Caches for decoded pixel data.
 
-Decoded images are large — a 2400px proxy is 30 MB, a full-res 40MP frame is
-321 MB — so these are deliberately small, bounded LRUs rather than a disk cache.
-Re-decoding a proxy costs ~1.3 s, which is cheaper than managing gigabytes of
-cache files for a 111-image folder.
+Decoding a 40MP X-Trans frame to an editing proxy costs ~1.7 s and that is close
+to the floor — so the goal is to pay it once per photo, ever.
 
-Thumbnails are the exception: they are tiny and wanted on every startup, so they
-do go to disk.
+Three tiers:
+
+  * **Memory LRU** — instant, bounded by RAM.
+  * **Disk** — ~30 MB per proxy, read back in ~40 ms. Survives restarts, so a
+    folder worked on yesterday opens instantly today.
+  * **Decode** — the 1.7 s path, taken only the first time a photo is seen.
+
+The disk tier is what makes browsing a shoot feel immediate regardless of the
+order photos are clicked in. It costs real disk (~3.4 GB for 111 frames), which
+is a deliberate trade: it is reclaimable at any time and the folder still works
+without it.
+
+Full-resolution frames are memory-only — one is 321 MB, and they are wanted only
+during an export.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -21,14 +32,19 @@ import numpy as np
 
 from .catalog import state_dir
 
+logger = logging.getLogger(__name__)
+
 T = TypeVar("T")
 
-# 12 proxies ≈ 360 MB. Sized so stepping back and forth through a run of frames
-# keeps hitting the cache, since a miss costs a ~1.7 s RAW decode while a hit
-# costs ~40 ms.
-PROXY_CACHE_SIZE = 12
+# 16 proxies ≈ 480 MB resident. Beyond this the disk tier takes over, which is
+# only ~40 ms slower and costs no memory at all.
+PROXY_CACHE_SIZE = 16
 # One full-res frame at a time; a second would be another 321 MB.
 FULL_CACHE_SIZE = 1
+
+# Bumped when the decode settings or proxy size change, so stale cache files are
+# ignored rather than silently rendering with yesterday's pipeline.
+PROXY_CACHE_VERSION = 1
 
 
 class LRUCache(Generic[T]):
@@ -63,6 +79,10 @@ class LRUCache(Generic[T]):
                 self._items.move_to_end(key)
             return self._items[key]
 
+    def __contains__(self, key: str) -> bool:
+        with self._lock:
+            return key in self._items
+
     def invalidate(self, key: str) -> None:
         with self._lock:
             self._items.pop(key, None)
@@ -89,6 +109,72 @@ def file_key(path: Path) -> str:
 
 proxy_cache: LRUCache[np.ndarray] = LRUCache(PROXY_CACHE_SIZE)
 full_cache: LRUCache[np.ndarray] = LRUCache(FULL_CACHE_SIZE)
+
+
+def proxy_dir(folder: Path) -> Path:
+    path = state_dir(folder) / "proxies"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def proxy_disk_path(folder: Path, key: str) -> Path:
+    return proxy_dir(folder) / f"{key}-v{PROXY_CACHE_VERSION}.npy"
+
+
+def read_disk_proxy(folder: Path, key: str) -> np.ndarray | None:
+    """Load a cached proxy, or None if it is absent or unusable."""
+    path = proxy_disk_path(folder, key)
+    if not path.exists():
+        return None
+    try:
+        array = np.load(path, allow_pickle=False)
+    except (OSError, ValueError, EOFError) as exc:
+        # A truncated file from an interrupted write is not worth keeping.
+        logger.warning("discarding unreadable proxy cache %s (%s)", path.name, exc)
+        path.unlink(missing_ok=True)
+        return None
+
+    if array.ndim != 3 or array.shape[2] != 4 or array.dtype != np.float16:
+        logger.warning("discarding malformed proxy cache %s", path.name)
+        path.unlink(missing_ok=True)
+        return None
+    return array
+
+
+def write_disk_proxy(folder: Path, key: str, array: np.ndarray) -> None:
+    """Persist a decoded proxy. Failure here is never fatal — the image still
+    renders, it just has to be decoded again next time."""
+    path = proxy_disk_path(folder, key)
+    temporary = path.with_suffix(".npy.tmp")
+    try:
+        # Written through a file handle rather than by path: np.save appends
+        # ".npy" to any filename that lacks it, so passing the temporary path
+        # directly produces "...npy.tmp.npy" and the rename below then fails.
+        with open(temporary, "wb") as handle:
+            np.save(handle, array, allow_pickle=False)
+        temporary.replace(path)
+    except OSError as exc:
+        logger.warning("could not write proxy cache for %s (%s)", key, exc)
+        temporary.unlink(missing_ok=True)
+
+
+def disk_cache_size(folder: Path) -> tuple[int, int]:
+    """(file count, total bytes) currently held on disk."""
+    files = list(proxy_dir(folder).glob("*.npy"))
+    return len(files), sum(path.stat().st_size for path in files if path.exists())
+
+
+def clear_disk_cache(folder: Path) -> int:
+    """Delete every cached proxy and return how many were removed."""
+    removed = 0
+    for path in proxy_dir(folder).glob("*.npy*"):
+        try:
+            path.unlink()
+            removed += 1
+        except OSError:
+            pass
+    proxy_cache.clear()
+    return removed
 
 
 def thumb_path(folder: Path, image_id: str) -> Path:

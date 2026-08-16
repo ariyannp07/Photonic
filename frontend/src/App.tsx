@@ -76,6 +76,7 @@ export default function App() {
   const [filter, setFilter] = useState<FilmstripFilter>("all");
   const [batch, setBatch] = useState<BatchProgress | null>(null);
   const [failures, setFailures] = useState<{ id: string; error: string }[]>([]);
+  const [warm, setWarm] = useState<{ total: number; ready: number; running: boolean } | null>(null);
   const cancelBatchRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -142,26 +143,48 @@ export default function App() {
     };
   }, [currentId]);
 
-  // Warm the neighbours' decodes in the background. A cold RAW decode is ~1.7 s
-  // and a cached one ~40 ms, so this is the difference between stepping through
-  // a shoot and waiting on every frame. Delayed slightly so it never competes
-  // with the photo actually being opened.
+  // Immediate neighbours still get an explicit nudge: arrow-key stepping is the
+  // one access pattern worth predicting exactly. Everything else is covered by
+  // the background warmer, which the filmstrip steers toward what is on screen.
   useEffect(() => {
     if (!currentId || images.length === 0) return;
 
     const index = images.findIndex((image) => image.id === currentId);
     if (index < 0) return;
 
-    const neighbours = [images[index + 1], images[index - 1], images[index + 2]].filter(
+    const neighbours = [images[index + 1], images[index - 1]].filter(
       (image): image is ImageSummary => image !== undefined,
     );
 
     const timer = window.setTimeout(() => {
-      for (const neighbour of neighbours) api.prefetch(neighbour.id);
-    }, 400);
+      api.prioritise(neighbours.map((image) => image.id));
+    }, 250);
 
     return () => window.clearTimeout(timer);
   }, [currentId, images]);
+
+  // Progress of the background pass over the folder, so the one slow period is
+  // visible rather than mysterious.
+  useEffect(() => {
+    let cancelled = false;
+
+    const poll = async () => {
+      try {
+        const status = await api.warmStatus();
+        if (cancelled) return;
+        setWarm(status);
+        if (!status.running) return; // Folder is fully cached; stop polling.
+      } catch {
+        return;
+      }
+      if (!cancelled) window.setTimeout(() => void poll(), 1500);
+    };
+
+    void poll();
+    return () => {
+      cancelled = true;
+    };
+  }, [images.length]);
 
   // ------------------------------------------------------------------ render
 
@@ -493,6 +516,9 @@ export default function App() {
   // proportions. "Original" resolves against the photo rather than a constant.
   const visibleImages = useMemo(() => applyFilter(images, filter), [images, filter]);
 
+  // Stable identity so the filmstrip's observer is not torn down every render.
+  const handleVisibleChange = useCallback((ids: string[]) => api.prioritise(ids), []);
+
   const imageAspect = proxy ? proxy.width / proxy.height : 1.5;
   const preset = ASPECT_PRESETS.find((item) => item.id === aspectPreset);
   const lockedRatio =
@@ -504,6 +530,14 @@ export default function App() {
         <div className="topbar__title">
           <strong>Photonic</strong>
           <span className="topbar__folder">{config?.folder ?? "…"}</span>
+          {warm && warm.running && warm.ready < warm.total && (
+            <span
+              className="topbar__warm"
+              title="Decoding the rest of the folder in the background. Once a photo is cached it opens instantly, including after a restart."
+            >
+              caching {warm.ready}/{warm.total}
+            </span>
+          )}
         </div>
 
         <div className="topbar__actions">
@@ -705,6 +739,7 @@ export default function App() {
               return next;
             })
           }
+          onVisibleChange={handleVisibleChange}
         />
       </footer>
     </div>

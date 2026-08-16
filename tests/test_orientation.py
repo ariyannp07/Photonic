@@ -52,7 +52,7 @@ def rotated_folder(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def rotated_client(rotated_folder: Path) -> TestClient:
-    return TestClient(create_app(rotated_folder))
+    return TestClient(create_app(rotated_folder, warm_on_start=False))
 
 
 def size_of(response) -> tuple[int, int]:

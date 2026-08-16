@@ -101,7 +101,8 @@ Remainder/
   DSCF0452.RAF            ← untouched
   DSCF0452.JPG            ← untouched
   DSCF0452.RAF.xmp        ← darktable's sidecar, untouched
-  .photonic/edits/        ← Photonic's edits live here
+  .photonic/edits/        ← Photonic's edits and ratings live here
+  .photonic/proxies/      ← decode cache, ~30 MB/photo, safe to delete
   Exported/               ← your finished JPEGs
 ```
 
@@ -119,18 +120,30 @@ Measured on an M2 with a 40MP Fujifilm RAF:
 
 | | |
 |---|---|
-| Open a photo, cold | ~1.7 s |
-| Open a photo, prefetched | **~40 ms** |
+| Open a photo, first time ever | ~1.7 s |
+| Open any cached photo | **~40 ms** |
 | Move a slider | ~2 ms (GPU, every frame) |
 | Chat suggestion | ~12 s |
 | Export one photo | ~35 s |
 
 Opening a photo is dominated by the RAW decode, which cannot be made much
-faster. So Photonic decodes the *next* frames in the background while you work
-on the current one, and the last twelve decodes stay in memory. Stepping through
-a shoot with the arrow keys is therefore near-instant rather than a wait per
-frame. While a cold decode is running, the filmstrip thumbnail stands in so the
-switch never shows a blank.
+faster — so Photonic pays it **once per photo, ever**. Each decode is written to
+a disk cache, and on opening a folder the rest of it is decoded in the
+background; the filmstrip reports which frames are on screen so those go first.
+A progress chip in the title bar shows how far along that is.
+
+A 111-image folder takes about 75 seconds to warm completely, after which any
+photo opens in ~40 ms **in any order**, including after restarting Photonic.
+While a first-time decode is running, the filmstrip thumbnail stands in so the
+switch never shows a blank frame.
+
+The cache costs disk — roughly 30 MB per photo, so ~3.4 GB for 111 frames. It
+lives in `.photonic/proxies/` and is safe to delete at any time; the folder still
+works without it, just with a decode the first time each photo is seen again.
+
+```bash
+curl -X DELETE http://127.0.0.1:8765/api/cache
+```
 
 ## Tests
 

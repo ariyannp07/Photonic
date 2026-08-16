@@ -12,7 +12,14 @@ from pathlib import Path
 import numpy as np
 
 from .catalog import ImageEntry, scan_folder
-from .image_cache import file_key, full_cache, proxy_cache
+from .image_cache import (
+    file_key,
+    full_cache,
+    proxy_cache,
+    proxy_disk_path,
+    read_disk_proxy,
+    write_disk_proxy,
+)
 from .raw_decode import decode_full, decode_proxy
 
 
@@ -45,9 +52,30 @@ class AppState:
             return self._entries.get(image_id)
 
     def proxy(self, entry: ImageEntry, use_jpeg: bool = False) -> np.ndarray:
-        """Cached linear proxy for an image."""
+        """Linear proxy for an image: memory, then disk, then decode.
+
+        The disk tier is what makes clicking around a shoot feel immediate — a
+        photo is decoded once ever, not once per session.
+        """
         path = entry.jpeg_path if (use_jpeg and entry.jpeg_path) else entry.primary_path
-        return proxy_cache.get_or_compute(file_key(path), lambda: decode_proxy(path))
+        key = file_key(path)
+
+        def load() -> np.ndarray:
+            cached = read_disk_proxy(self.folder, key)
+            if cached is not None:
+                return cached
+            decoded = decode_proxy(path)
+            write_disk_proxy(self.folder, key, decoded)
+            return decoded
+
+        return proxy_cache.get_or_compute(key, load)
+
+    def is_cached(self, entry: ImageEntry) -> bool:
+        """True when opening this photo will not need a decode."""
+        key = file_key(entry.primary_path)
+        return (
+            key in proxy_cache or proxy_disk_path(self.folder, key).exists()
+        )
 
     def full(self, entry: ImageEntry, use_jpeg: bool = False) -> np.ndarray:
         """Cached full-resolution linear image. Expensive; one at a time."""

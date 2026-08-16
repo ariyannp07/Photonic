@@ -51,4 +51,6 @@ def photo_folder(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def client(photo_folder: Path) -> TestClient:
-    return TestClient(create_app(photo_folder))
+    # Background warming would race the assertions and decode fixtures nothing
+    # is going to read. Tests that care about warming start it explicitly.
+    return TestClient(create_app(photo_folder, warm_on_start=False))

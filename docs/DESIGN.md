@@ -205,6 +205,40 @@ regression guard in `exportTiled.test.ts` asserts continuity in image space
 instead: the last core pixel of one tile and the first of the next must map to
 adjacent image UVs.
 
+## Caching, and why browsing feels instant
+
+A cold X-Trans decode is ~1.7 s and that is close to the floor. Prefetching the
+neighbouring frames fixes stepping forward through a shoot, but not clicking
+around the filmstrip — which is how culling actually works, and where the
+complaint came from.
+
+The fix is to pay the decode **once per photo, ever**, across three tiers:
+
+| Tier | Cost | Scope |
+|---|---|---|
+| Memory LRU (16) | instant | this session |
+| Disk (`.photonic/proxies/`) | ~40 ms | survives restarts |
+| Decode | ~1.7 s | first sight of a photo only |
+
+On top of that, a background `Warmer` decodes the whole folder with two workers,
+and the filmstrip reports which frames are scrolled into view (via
+`IntersectionObserver`, debounced) so those jump the queue. What is on screen is
+the best available prediction of what will be clicked next.
+
+Measured on the 111-frame Istanbul folder: ~75 s to warm completely, after which
+random-access opens average **38 ms** (max 43), and **37 ms after restarting the
+process**. Before, any photo outside the three prefetched neighbours cost the
+full ~1700 ms.
+
+Two workers, not more: warming must never slow down the photo the user just
+clicked, and that request is served on its own thread.
+
+The trade is disk — ~30 MB per photo, ~3.4 GB for this folder. That is a
+deliberate choice: it is reclaimable via `DELETE /api/cache`, and the folder
+works without it. The cache key includes `PROXY_CACHE_VERSION`, so changing the
+decode settings or proxy size invalidates old files rather than silently
+rendering with yesterday's pipeline.
+
 ## Ratings
 
 Ratings and flags live in the same sidecar as the edit but are **not** part of
