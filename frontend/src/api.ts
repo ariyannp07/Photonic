@@ -67,6 +67,13 @@ export const api = {
     void fetch(`/api/prefetch/${encodeURIComponent(id)}`, { method: "POST" }).catch(() => {});
   },
 
+  /** Full-resolution dimensions, read from the RAW header rather than a decode. */
+  dimensions: (id: string) =>
+    getJSON<{ width: number; height: number; megapixels: number }>(
+      `/api/dimensions/${encodeURIComponent(id)}`,
+      "could not read image dimensions",
+    ),
+
   edit: (id: string) => getJSON<Edit>(`/api/edit/${encodeURIComponent(id)}`, "could not load edit"),
 
   saveEdit: async (id: string, edit: Edit): Promise<void> => {

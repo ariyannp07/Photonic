@@ -130,6 +130,30 @@ def decode_full(path: Path) -> np.ndarray:
     return _to_linear_rgba(rgb16)
 
 
+def source_dimensions(path: Path) -> tuple[int, int]:
+    """Final pixel dimensions without decoding the image.
+
+    Reads only the RAW header (~10 ms) rather than the ~17 s a full decode
+    costs, so the UI can show a crop's true output resolution immediately.
+    """
+    try:
+        if not _is_raw(path):
+            with Image.open(path) as image:
+                transposed = ImageOps.exif_transpose(image)
+                return transposed.width, transposed.height
+
+        with rawpy.imread(str(path)) as raw:
+            sizes = raw.sizes
+            width, height = sizes.iwidth, sizes.iheight
+            # Flip codes 5 and 6 are the 90-degree rotations, which swap the
+            # output dimensions relative to the sensor.
+            if sizes.flip in (5, 6):
+                width, height = height, width
+            return width, height
+    except (rawpy.LibRawError, OSError, ValueError) as exc:
+        raise DecodeError(f"could not read dimensions for {path.name}: {exc}") from exc
+
+
 def extract_thumbnail(path: Path, max_edge: int = 400) -> bytes:
     """Return JPEG bytes for the filmstrip.
 

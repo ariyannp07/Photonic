@@ -205,6 +205,30 @@ regression guard in `exportTiled.test.ts` asserts continuity in image space
 instead: the last core pixel of one tile and the first of the next must map to
 adjacent image UVs.
 
+## Crop
+
+Cropping a 40MP frame should behave like the sensor headroom it is: take a third
+of the width and you should still get a real 2636px file, not an upscaled
+preview. So the crop is applied **after** the full-resolution render — the tiled
+pipeline reconstructs the whole frame at native resolution, and the crop is
+copied out of it. Every output pixel is a sensor pixel, and nothing is resampled
+unless the frame is straightened.
+
+Measured on DSCF0443 (7752×5178): a crop to 34% of the width yields 2636×1761,
+4.6 MP, resolving individual minarets and street lamps.
+
+The crop rectangle is axis-aligned in a frame rotated by `angle` about the image
+centre, with x/y/w/h as fractions of the original. Rotation is computed in a
+space where one unit is the same distance on both axes, or the rectangle shears
+on a non-square image.
+
+Straightening a full-frame crop pulls its corners outside the picture, which
+would leave blank wedges in the export, so `constrainCrop` shrinks about the
+centre — by bisection — until every corner fits.
+
+Tiles that the crop cannot see are never fetched or rendered. On the example
+above that skips 36 of 48 tiles and roughly halves the export time.
+
 ### Known limitation
 
 The proxy uses half-size linear demosaic; export uses full AHD. Fine detail and

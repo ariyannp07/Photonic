@@ -12,6 +12,14 @@ import { MaskPanel } from "./components/MaskPanel";
 import { RecipeStrip } from "./components/RecipeStrip";
 import { SliderPanel } from "./components/SliderPanel";
 import { Viewer } from "./components/Viewer";
+import { CropPanel } from "./components/CropPanel";
+import {
+  ASPECT_PRESETS,
+  cropOutputSize,
+  drawCropped,
+  isFullFrame,
+  type AspectPresetId,
+} from "./gl/crop";
 import { exportFullResolution } from "./gl/exportTiled";
 import { Renderer } from "./gl/renderer";
 import { isEdited, neutralEdit } from "./state/defaults";
@@ -31,6 +39,7 @@ const AUTOSAVE_DELAY_MS = 700;
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<Renderer | null>(null);
   const frameRef = useRef<number | null>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -40,10 +49,15 @@ export default function App() {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [proxy, setProxy] = useState<ProxyImage | null>(null);
+  // True sensor dimensions, so the crop panel reports the resolution you will
+  // actually get rather than the proxy's.
+  const [fullResSize, setFullResSize] = useState<{ width: number; height: number } | null>(null);
   const [history, setHistory] = useState<HistoryState>(() => initHistory(neutralEdit()));
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
   const [showMaskOverlay, setShowMaskOverlay] = useState(false);
+  const [cropMode, setCropMode] = useState(false);
+  const [aspectPreset, setAspectPreset] = useState<AspectPresetId>("free");
   const [showOriginal, setShowOriginal] = useState(false);
   const [compareMode, setCompareMode] = useState<"none" | "sooc">("none");
   const [zoom, setZoom] = useState(1);
@@ -92,12 +106,14 @@ export default function App() {
       setError(null);
       setSelectedMaskId(null);
       try {
-        const [loadedProxy, loadedEdit] = await Promise.all([
+        const [loadedProxy, loadedEdit, size] = await Promise.all([
           api.proxy(currentId),
           api.edit(currentId),
+          api.dimensions(currentId).catch(() => null),
         ]);
         if (cancelled) return;
         setProxy(loadedProxy);
+        setFullResSize(size);
         setHistory(initHistory(loadedEdit));
       } catch (cause) {
         if (!cancelled) {
@@ -179,6 +195,29 @@ export default function App() {
       frameRef.current = null;
       try {
         renderer.render(showOriginal ? neutralEdit() : edit, { showMask: showMaskOverlay });
+
+        // Mirror the export's crop step onto the preview canvas, using the same
+        // helper, so the framing on screen is the framing on disk.
+        const cropCanvas = cropCanvasRef.current;
+        if (cropCanvas && !cropMode && !isFullFrame(edit.crop)) {
+          const size = cropOutputSize(edit.crop, proxy.width, proxy.height);
+          if (cropCanvas.width !== size.width || cropCanvas.height !== size.height) {
+            cropCanvas.width = size.width;
+            cropCanvas.height = size.height;
+          }
+          const ctx = cropCanvas.getContext("2d");
+          if (ctx) {
+            drawCropped(
+              renderer.canvas,
+              edit.crop,
+              proxy.width,
+              proxy.height,
+              ctx,
+              size.width,
+              size.height,
+            );
+          }
+        }
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : "render failed");
       }
@@ -188,7 +227,7 @@ export default function App() {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       frameRef.current = null;
     };
-  }, [edit, proxy, showOriginal, showMaskOverlay]);
+  }, [edit, proxy, showOriginal, showMaskOverlay, cropMode]);
 
   // ---------------------------------------------------------------- autosave
 
@@ -357,6 +396,9 @@ export default function App() {
       } else if (event.key === "\\") {
         event.preventDefault();
         setShowOriginal(true);
+      } else if (event.key.toLowerCase() === "c") {
+        event.preventDefault();
+        setCropMode((current) => !current);
       } else if (event.key === "ArrowRight") {
         step(1);
       } else if (event.key === "ArrowLeft") {
@@ -377,6 +419,13 @@ export default function App() {
   }, [step]);
 
   const selectedMask = edit.masks.find((mask) => mask.id === selectedMaskId) ?? null;
+
+  // The aspect the crop rectangle is held to while dragging, in real
+  // proportions. "Original" resolves against the photo rather than a constant.
+  const imageAspect = proxy ? proxy.width / proxy.height : 1.5;
+  const preset = ASPECT_PRESETS.find((item) => item.id === aspectPreset);
+  const lockedRatio =
+    aspectPreset === "original" ? imageAspect : (preset?.ratio ?? null);
 
   return (
     <div className="app">
@@ -416,6 +465,16 @@ export default function App() {
             title="Compare against the camera JPEG"
           >
             vs Camera
+          </button>
+
+          <button
+            type="button"
+            className={cropMode ? "is-active" : ""}
+            onClick={() => setCropMode(!cropMode)}
+            disabled={!currentId}
+            title="Crop and straighten (C)"
+          >
+            Crop
           </button>
 
           <span className="topbar__divider" />
@@ -480,8 +539,13 @@ export default function App() {
           zoom={zoom}
           busy={busy}
           loading={loadingImage}
+          cropCanvasRef={cropCanvasRef}
+          cropMode={cropMode}
+          imageAspect={proxy ? proxy.width / proxy.height : 1.5}
+          lockedRatio={lockedRatio}
           onChange={applyEdit}
           onCommit={commit}
+          onCropChange={(crop) => applyEdit({ ...edit, crop }, "crop.drag")}
         />
 
         <aside className="sidebar">
@@ -499,6 +563,18 @@ export default function App() {
             disabled={!currentId || busy !== null}
             onSend={runChat}
             onUndo={() => setHistory(undo)}
+          />
+
+          <CropPanel
+            edit={edit}
+            sourceWidth={fullResSize?.width ?? proxy?.width ?? 0}
+            sourceHeight={fullResSize?.height ?? proxy?.height ?? 0}
+            active={cropMode}
+            aspect={aspectPreset}
+            onChange={applyEdit}
+            onCommit={commit}
+            onToggle={setCropMode}
+            onAspectChange={setAspectPreset}
           />
 
           <SliderPanel edit={edit} onChange={applyEdit} onCommit={commit} />

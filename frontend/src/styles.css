@@ -90,6 +90,49 @@ button.primary { background: var(--accent-dim); border-color: var(--accent); }
 }
 /* Hidden rather than unmounted so the GL context and its textures survive. */
 .viewer__canvas.is-loading { visibility: hidden; }
+/* Taken out of the layout so the surface takes the shape of the visible one. */
+.viewer__canvas.is-inactive { display: none; }
+
+.cropoverlay {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  overflow: visible; touch-action: none;
+}
+.cropoverlay__dim { fill: rgba(0, 0, 0, 0.62); }
+.cropoverlay__frame {
+  fill: transparent; stroke: rgba(255, 255, 255, 0.95);
+  stroke-width: 1.5; vector-effect: non-scaling-stroke; cursor: move;
+}
+.cropoverlay__guide {
+  stroke: rgba(255, 255, 255, 0.35); stroke-width: 1;
+  vector-effect: non-scaling-stroke; pointer-events: none;
+}
+.cropoverlay__handle {
+  fill: #fff; stroke: rgba(0, 0, 0, 0.65);
+  stroke-width: 1; vector-effect: non-scaling-stroke; cursor: grab;
+}
+.cropoverlay__handle.is-active { fill: var(--accent); }
+
+/* ------------------------------------------------------------------- crop */
+
+.cropper { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.cropper__head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 12px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.03em; color: var(--muted); margin-bottom: 8px;
+}
+.cropper__head button { font-size: 11px; padding: 3px 9px; }
+.cropper__size {
+  display: flex; flex-direction: column; gap: 1px;
+  background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 7px 9px; margin-bottom: 8px;
+}
+.cropper__size strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.cropper__size span { font-size: 11px; color: var(--muted); }
+.cropper__aspects { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.cropper__aspects button { font-size: 11px; padding: 3px 7px; }
+.cropper__actions { margin-top: 8px; }
+.cropper__warn { color: #e0b45f; font-size: 11px; margin: 8px 0 0; }
 
 .viewer__placeholder {
   position: absolute; inset: 0;

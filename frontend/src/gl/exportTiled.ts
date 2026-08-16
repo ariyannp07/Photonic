@@ -13,6 +13,7 @@
  */
 
 import { api } from "../api";
+import { cropOutputSize, cropSourceBounds, drawCropped, isFullFrame } from "./crop";
 import { Renderer, type TilePlacement } from "./renderer";
 import type { Edit } from "../types";
 
@@ -82,7 +83,32 @@ export async function exportFullResolution(
 
   report("decoding", 0, 1);
   const info = await api.fullresInfo(imageId, edit.source);
-  const tiles = info.cols * info.rows;
+
+  // A crop only needs the tiles it can actually see. On a tight crop that is a
+  // small fraction of them, which is most of the export time saved.
+  const cropped = !isFullFrame(edit.crop);
+  const bounds = cropped
+    ? cropSourceBounds(edit.crop, info.width, info.height)
+    : { left: 0, top: 0, right: info.width, bottom: info.height };
+
+  const neededTile = (col: number, row: number) => {
+    const x0 = col * info.tileSize;
+    const y0 = row * info.tileSize;
+    return (
+      x0 < bounds.right &&
+      x0 + info.tileSize > bounds.left &&
+      y0 < bounds.bottom &&
+      y0 + info.tileSize > bounds.top
+    );
+  };
+
+  const schedule: { col: number; row: number }[] = [];
+  for (let row = 0; row < info.rows; row++) {
+    for (let col = 0; col < info.cols; col++) {
+      if (neededTile(col, row)) schedule.push({ col, row });
+    }
+  }
+  const tiles = schedule.length;
 
   const output = document.createElement("canvas");
   output.width = info.width;
@@ -99,8 +125,8 @@ export async function exportFullResolution(
 
   try {
     let index = 0;
-    for (let row = 0; row < info.rows; row++) {
-      for (let col = 0; col < info.cols; col++) {
+    {
+      for (const { col, row } of schedule) {
         if (signal?.aborted) throw new ExportError("export cancelled");
 
         index += 1;
@@ -140,8 +166,25 @@ export async function exportFullResolution(
     }
 
     report("encoding", tiles, tiles);
+
+    // Crop last, out of the fully rendered full-resolution frame. Every output
+    // pixel therefore comes from a real sensor pixel — a crop to half the width
+    // of a 40MP frame is a genuine 10MP file, not an upscale of a preview.
+    let encodeFrom: HTMLCanvasElement = output;
+    if (cropped) {
+      const size = cropOutputSize(edit.crop, info.width, info.height);
+      const cropCanvas = document.createElement("canvas");
+      cropCanvas.width = size.width;
+      cropCanvas.height = size.height;
+      const cropCtx = cropCanvas.getContext("2d");
+      if (!cropCtx) throw new ExportError("could not create the crop canvas");
+
+      drawCropped(output, edit.crop, info.width, info.height, cropCtx, size.width, size.height);
+      encodeFrom = cropCanvas;
+    }
+
     const blob = await new Promise<Blob | null>((resolve) =>
-      output.toBlob(resolve, "image/jpeg", EXPORT_QUALITY),
+      encodeFrom.toBlob(resolve, "image/jpeg", EXPORT_QUALITY),
     );
     if (!blob) throw new ExportError("could not encode the exported JPEG");
 

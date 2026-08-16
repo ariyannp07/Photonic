@@ -40,6 +40,15 @@ up. Add a Radial or Graduated mask, drag it on the photo, and it gets its own
 set of adjustments. "Limit by brightness" restricts a mask to a tonal range, so
 *brighten her, not the lamp behind her* is one drag plus one slider.
 
+**Crop** uses the sensor, not a resize. Press `C`, drag the rectangle, pick an
+aspect if you want one, straighten with the slider. The panel shows the true
+output resolution as you drag, because that is the point: on a 40MP frame you
+can take a third of the width and still export 4.6 MP of real detail. Every
+output pixel comes from a sensor pixel — the crop happens after the
+full-resolution render, so nothing is upscaled and nothing is resampled unless
+you straighten. Cropped exports are also quicker, since tiles outside the crop
+are never rendered.
+
 **Chat.** Describe what you want — "brighter and warmer, lift the shadows, but
 hold the signs back so they don't blow out". It looks at the photo as it
 currently appears, and moves the sliders. You see exactly which ones moved, and
@@ -59,6 +68,7 @@ export becomes `-1`, `-2`, and so on.
 | | |
 |---|---|
 | `\` (hold) | See the original |
+| `C` | Crop mode |
 | `←` `→` | Previous / next photo |
 | `⌘Z` / `⇧⌘Z` | Undo / redo |
 | Double-click a slider | Reset it |
@@ -119,7 +129,8 @@ cd frontend && npm test
 
 - **Brush masks** are wired through the shader and the data model but have no
   painting UI yet. Radial and Graduated masks work fully.
-- **Crop and straighten** are in the data model but not exposed in the UI.
+- **Crop edge handles.** Corners and whole-rectangle dragging work; there are no
+  midpoint edge handles yet.
 - **Preview vs export sharpening.** The preview decodes at half size with a
   faster demosaic; the export uses full AHD. Tone and colour are identical, and
   sharpening radii scale with resolution, but fine detail renders slightly

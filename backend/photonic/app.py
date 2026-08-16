@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import edits_store, export_writer, recipes, vision
 from .catalog import ImageEntry
 from .image_cache import cached_thumbnail
-from .raw_decode import DecodeError, extract_thumbnail
+from .raw_decode import DecodeError, extract_thumbnail, source_dimensions
 from .schemas import Edit, Recipe
 from .state import AppState
 
@@ -172,6 +172,20 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
             return _pixel_response(state.proxy(entry, use_jpeg=source == "jpeg"))
         except DecodeError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/dimensions/{image_id}")
+    def get_dimensions(image_id: str) -> dict:
+        """Full-resolution pixel dimensions, from the RAW header only.
+
+        The crop panel needs these to report what a crop will actually produce;
+        going through the full decode for a pair of integers would cost ~17 s.
+        """
+        entry = require_entry(image_id)
+        try:
+            width, height = source_dimensions(entry.primary_path)
+        except DecodeError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"width": width, "height": height, "megapixels": round(width * height / 1e6, 1)}
 
     @app.post("/api/prefetch/{image_id}")
     def prefetch(image_id: str) -> dict:

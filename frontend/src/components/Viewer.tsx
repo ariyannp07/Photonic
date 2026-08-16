@@ -9,7 +9,9 @@
 
 import { useCallback, useRef, useState } from "react";
 import { api } from "../api";
-import type { Edit, Mask } from "../types";
+import { CropOverlay } from "./CropOverlay";
+import { isFullFrame } from "../gl/crop";
+import type { Crop, Edit, Mask } from "../types";
 
 type DragTarget = "move" | "radius-x" | "radius-y" | "rotate" | null;
 
@@ -24,8 +26,14 @@ interface ViewerProps {
   busy: string | null;
   /** An image decode is in flight, so the canvas holds a stale frame. */
   loading: boolean;
+  /** Canvas holding the cropped result; shown instead of the full render. */
+  cropCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  cropMode: boolean;
+  imageAspect: number;
+  lockedRatio: number | null;
   onChange: (edit: Edit, label: string) => void;
   onCommit: () => void;
+  onCropChange: (crop: Crop) => void;
 }
 
 export function Viewer({
@@ -38,9 +46,17 @@ export function Viewer({
   zoom,
   busy,
   loading,
+  cropCanvasRef,
+  cropMode,
+  imageAspect,
+  lockedRatio,
   onChange,
   onCommit,
+  onCropChange,
 }: ViewerProps) {
+  // Outside crop mode the viewer shows the cropped result; inside it, the whole
+  // frame, so there is something to drag the rectangle around in.
+  const showCropped = !cropMode && !isFullFrame(edit.crop);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragTarget>(null);
 
@@ -122,7 +138,17 @@ export function Viewer({
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
       >
-        <canvas ref={canvasRef} className={`viewer__canvas ${loading ? "is-loading" : ""}`} />
+        {/* Both canvases stay mounted — unmounting the GL one would drop its
+            context and every texture with it. Only one is ever in the layout,
+            so the surface takes the shape of whichever is on show. */}
+        <canvas
+          ref={canvasRef}
+          className={`viewer__canvas ${showCropped ? "is-inactive" : ""} ${loading ? "is-loading" : ""}`}
+        />
+        <canvas
+          ref={cropCanvasRef}
+          className={`viewer__canvas ${showCropped ? "" : "is-inactive"} ${loading ? "is-loading" : ""}`}
+        />
 
         {/* While the RAW decodes, show the embedded thumbnail in its place.
             The decode takes over a second and cannot be made much faster, but
@@ -140,7 +166,17 @@ export function Viewer({
           <img className="viewer__compare" src={api.soocUrl(imageId)} alt="Camera JPEG" />
         )}
 
-        {selectedMask && !showOriginal && (
+        {cropMode && !loading && (
+          <CropOverlay
+            crop={edit.crop}
+            imageAspect={imageAspect}
+            lockedRatio={lockedRatio}
+            onChange={onCropChange}
+            onCommit={onCommit}
+          />
+        )}
+
+        {selectedMask && !showOriginal && !cropMode && (
           <svg className="viewer__handles" viewBox="0 0 100 100" preserveAspectRatio="none">
             <MaskHandles mask={selectedMask} onStart={startDrag} />
           </svg>
