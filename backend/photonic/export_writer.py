@@ -7,6 +7,7 @@ never overwrite an existing export silently.
 
 from __future__ import annotations
 
+import io
 import logging
 from pathlib import Path
 
@@ -77,7 +78,11 @@ def write_export(
         exif_bytes = _exif_without_thumbnail(source_jpeg)
         if exif_bytes is not None:
             try:
-                payload = piexif.insert(exif_bytes, jpeg_bytes)
+                # piexif.insert only returns bytes when handed a filename; given
+                # raw bytes it needs somewhere to write, so it gets a buffer.
+                buffer = io.BytesIO()
+                piexif.insert(exif_bytes, jpeg_bytes, buffer)
+                payload = buffer.getvalue()
             except (ValueError, piexif.InvalidImageDataError) as exc:
                 logger.warning("could not attach EXIF to %s (%s)", image_id, exc)
 

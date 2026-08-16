@@ -1,0 +1,502 @@
+/** Photonic — the application shell.
+ *
+ * Owns the renderer, the edit history and autosave. Panels below stay pure:
+ * they receive an edit and hand back a new one.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, type AppConfig } from "./api";
+import { ChatBox } from "./components/ChatBox";
+import { Filmstrip } from "./components/Filmstrip";
+import { MaskPanel } from "./components/MaskPanel";
+import { RecipeStrip } from "./components/RecipeStrip";
+import { SliderPanel } from "./components/SliderPanel";
+import { Viewer } from "./components/Viewer";
+import { exportFullResolution } from "./gl/exportTiled";
+import { Renderer } from "./gl/renderer";
+import { isEdited, neutralEdit } from "./state/defaults";
+import {
+  canRedo,
+  canUndo,
+  initHistory,
+  push,
+  pushDiscrete,
+  redo,
+  undo,
+  type HistoryState,
+} from "./state/history";
+import type { Edit, ImageSummary, ProxyImage, Recipe } from "./types";
+
+const AUTOSAVE_DELAY_MS = 700;
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<Renderer | null>(null);
+  const frameRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  const [images, setImages] = useState<ImageSummary[]>([]);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [proxy, setProxy] = useState<ProxyImage | null>(null);
+  const [history, setHistory] = useState<HistoryState>(() => initHistory(neutralEdit()));
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
+  const [showMaskOverlay, setShowMaskOverlay] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [compareMode, setCompareMode] = useState<"none" | "sooc">("none");
+  const [zoom, setZoom] = useState(1);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const edit = history.present;
+  const currentImage = useMemo(
+    () => images.find((image) => image.id === currentId) ?? null,
+    [images, currentId],
+  );
+
+  // ---------------------------------------------------------------- bootstrap
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const [loadedConfig, loadedImages, loadedRecipes] = await Promise.all([
+          api.config(),
+          api.images(),
+          api.recipes(),
+        ]);
+        setConfig(loadedConfig);
+        setImages(loadedImages);
+        setRecipes(loadedRecipes);
+        if (loadedImages.length > 0) setCurrentId(loadedImages[0]!.id);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "could not reach the Photonic server");
+      }
+    };
+    void load();
+  }, []);
+
+  // ------------------------------------------------------------ image loading
+
+  useEffect(() => {
+    if (!currentId) return;
+    let cancelled = false;
+
+    const load = async () => {
+      setBusy("Decoding RAW…");
+      setError(null);
+      setSelectedMaskId(null);
+      try {
+        const [loadedProxy, loadedEdit] = await Promise.all([
+          api.proxy(currentId),
+          api.edit(currentId),
+        ]);
+        if (cancelled) return;
+        setProxy(loadedProxy);
+        setHistory(initHistory(loadedEdit));
+      } catch (cause) {
+        if (!cancelled) {
+          setError(cause instanceof Error ? cause.message : "could not open this photo");
+          setProxy(null);
+        }
+      } finally {
+        if (!cancelled) setBusy(null);
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentId]);
+
+  // ------------------------------------------------------------------ render
+
+  // The renderer owns GL resources, so its lifetime is tied to the canvas and
+  // nothing else. Clearing the ref on teardown matters: StrictMode mounts,
+  // unmounts and remounts in development, and a stale ref to a disposed
+  // renderer draws nothing at all.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    try {
+      rendererRef.current = new Renderer(canvas);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "the GPU renderer could not start");
+      return;
+    }
+
+    return () => {
+      rendererRef.current?.dispose();
+      rendererRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!proxy || !rendererRef.current) return;
+    try {
+      rendererRef.current.setSource(proxy.pixels, proxy.width, proxy.height);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "could not upload the image to the GPU");
+    }
+  }, [proxy]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer || !proxy) return;
+
+    // Coalesce to one draw per frame: a slider drag fires far more state
+    // updates than the display can show.
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = null;
+      try {
+        renderer.render(showOriginal ? neutralEdit() : edit, { showMask: showMaskOverlay });
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "render failed");
+      }
+    });
+
+    return () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    };
+  }, [edit, proxy, showOriginal, showMaskOverlay]);
+
+  // ---------------------------------------------------------------- autosave
+
+  useEffect(() => {
+    if (!currentId || !proxy) return;
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+
+    saveTimerRef.current = window.setTimeout(() => {
+      void api
+        .saveEdit(currentId, edit)
+        .then(() => {
+          setImages((current) =>
+            current.map((image) =>
+              image.id === currentId ? { ...image, edited: isEdited(edit) } : image,
+            ),
+          );
+        })
+        .catch((cause: unknown) => {
+          setError(cause instanceof Error ? cause.message : "could not save your edit");
+        });
+    }, AUTOSAVE_DELAY_MS);
+
+    return () => {
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    };
+  }, [edit, currentId, proxy]);
+
+  // ----------------------------------------------------------------- actions
+
+  const applyEdit = useCallback((next: Edit, label: string) => {
+    setHistory((current) => push(current, next, label));
+  }, []);
+
+  const commit = useCallback(() => {
+    setHistory((current) => ({ ...current, lastLabel: null, lastAt: 0 }));
+  }, []);
+
+  const applyRecipe = useCallback(
+    (recipe: Recipe) => {
+      setHistory((current) =>
+        pushDiscrete(current, {
+          ...current.present,
+          globals: recipe.globals,
+          recipe: recipe.id,
+        }),
+      );
+    },
+    [],
+  );
+
+  const resetAll = useCallback(() => {
+    setHistory((current) => pushDiscrete(current, neutralEdit()));
+    setSelectedMaskId(null);
+  }, []);
+
+  const saveCurrentAsRecipe = useCallback(async () => {
+    const name = window.prompt("Name this recipe");
+    if (!name?.trim()) return;
+
+    const id = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    if (!id) {
+      setError("that name has no usable characters");
+      return;
+    }
+
+    try {
+      await api.saveRecipe({
+        id,
+        name: name.trim(),
+        description: "",
+        globals: edit.globals,
+        builtin: false,
+      });
+      setRecipes(await api.recipes());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "could not save the recipe");
+    }
+  }, [edit]);
+
+  const runChat = useCallback(
+    async (request: string) => {
+      if (!currentId || !canvasRef.current) throw new Error("no photo open");
+
+      // Send what is on screen right now, so the assistant reasons about the
+      // photo as edited rather than the untouched RAW.
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvasRef.current!.toBlob(resolve, "image/png"),
+      );
+      if (!blob) throw new Error("could not capture the current preview");
+
+      const result = await api.chat(currentId, request, edit, blob);
+      setHistory((current) => pushDiscrete(current, result.edit));
+      return result;
+    },
+    [currentId, edit],
+  );
+
+  const copyLookToSelection = useCallback(async () => {
+    if (!currentId || selection.size === 0) return;
+    setBusy(`Applying look to ${selection.size} photo${selection.size === 1 ? "" : "s"}…`);
+    try {
+      await api.saveEdit(currentId, edit);
+      const result = await api.copyLook(currentId, [...selection], true);
+      setImages(await api.images());
+      setSelection(new Set());
+      if (result.failed.length > 0) {
+        setError(`${result.failed.length} photo(s) could not be updated`);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "could not copy the look");
+    } finally {
+      setBusy(null);
+    }
+  }, [currentId, edit, selection]);
+
+  const runExport = useCallback(
+    async (ids: string[]) => {
+      if (ids.length === 0) return;
+      try {
+        for (const [index, id] of ids.entries()) {
+          const target = id === currentId ? edit : await api.edit(id);
+          await exportFullResolution(id, target, {
+            onProgress: (progress) =>
+              setBusy(
+                `Exporting ${id} (${index + 1}/${ids.length}) — tile ${progress.tile}/${progress.tiles}`,
+              ),
+          });
+        }
+        setBusy(null);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "export failed");
+        setBusy(null);
+      }
+    },
+    [currentId, edit],
+  );
+
+  const step = useCallback(
+    (delta: number) => {
+      if (images.length === 0) return;
+      const index = images.findIndex((image) => image.id === currentId);
+      const next = images[Math.min(Math.max(index + delta, 0), images.length - 1)];
+      if (next) setCurrentId(next.id);
+    },
+    [images, currentId],
+  );
+
+  // -------------------------------------------------------------- shortcuts
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA"].includes(target.tagName)) return;
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        setHistory((current) => (event.shiftKey ? redo(current) : undo(current)));
+      } else if (event.key === "\\") {
+        event.preventDefault();
+        setShowOriginal(true);
+      } else if (event.key === "ArrowRight") {
+        step(1);
+      } else if (event.key === "ArrowLeft") {
+        step(-1);
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "\\") setShowOriginal(false);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [step]);
+
+  const selectedMask = edit.masks.find((mask) => mask.id === selectedMaskId) ?? null;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="topbar__title">
+          <strong>Photonic</strong>
+          <span className="topbar__folder">{config?.folder ?? "…"}</span>
+        </div>
+
+        <div className="topbar__actions">
+          <button type="button" onClick={() => setHistory(undo)} disabled={!canUndo(history)}>
+            Undo
+          </button>
+          <button type="button" onClick={() => setHistory(redo)} disabled={!canRedo(history)}>
+            Redo
+          </button>
+          <button type="button" onClick={resetAll} disabled={!isEdited(edit)}>
+            Reset
+          </button>
+
+          <span className="topbar__divider" />
+
+          <button
+            type="button"
+            onMouseDown={() => setShowOriginal(true)}
+            onMouseUp={() => setShowOriginal(false)}
+            onMouseLeave={() => setShowOriginal(false)}
+            title="Hold to see the original ( \ )"
+          >
+            Before
+          </button>
+          <button
+            type="button"
+            className={compareMode === "sooc" ? "is-active" : ""}
+            onClick={() => setCompareMode(compareMode === "sooc" ? "none" : "sooc")}
+            disabled={!currentImage?.has_jpeg}
+            title="Compare against the camera JPEG"
+          >
+            vs Camera
+          </button>
+
+          <span className="topbar__divider" />
+
+          <label className="zoom">
+            Zoom
+            <input
+              type="range"
+              min={0.4}
+              max={3}
+              step={0.05}
+              value={zoom}
+              onChange={(event) => setZoom(Number(event.target.value))}
+            />
+          </label>
+
+          <span className="topbar__divider" />
+
+          <button
+            type="button"
+            onClick={() => void copyLookToSelection()}
+            disabled={selection.size === 0}
+            title="Apply this photo's look to the selected photos, matching exposure"
+          >
+            Copy look → {selection.size || "…"}
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => void runExport(currentId ? [currentId] : [])}
+            disabled={!currentId || busy !== null}
+          >
+            Export
+          </button>
+          <button
+            type="button"
+            onClick={() => void runExport([...selection])}
+            disabled={selection.size === 0 || busy !== null}
+          >
+            Export {selection.size || ""}
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <div className="banner banner--error">
+          {error}
+          <button type="button" onClick={() => setError(null)}>
+            ×
+          </button>
+        </div>
+      )}
+
+      <main className="workspace">
+        <Viewer
+          canvasRef={canvasRef}
+          imageId={currentId}
+          edit={edit}
+          selectedMask={selectedMask}
+          showOriginal={showOriginal}
+          compareMode={compareMode}
+          zoom={zoom}
+          busy={busy}
+          onChange={applyEdit}
+          onCommit={commit}
+        />
+
+        <aside className="sidebar">
+          <RecipeStrip
+            proxy={proxy}
+            imageId={currentId}
+            hasCameraJpeg={currentImage?.has_jpeg ?? false}
+            recipes={recipes}
+            activeRecipe={edit.recipe}
+            onApply={applyRecipe}
+            onSaveCurrent={() => void saveCurrentAsRecipe()}
+          />
+
+          <ChatBox
+            disabled={!currentId || busy !== null}
+            onSend={runChat}
+            onUndo={() => setHistory(undo)}
+          />
+
+          <SliderPanel edit={edit} onChange={applyEdit} onCommit={commit} />
+
+          <MaskPanel
+            edit={edit}
+            selectedMaskId={selectedMaskId}
+            showMaskOverlay={showMaskOverlay}
+            onChange={applyEdit}
+            onCommit={commit}
+            onSelectMask={setSelectedMaskId}
+            onToggleOverlay={setShowMaskOverlay}
+          />
+        </aside>
+      </main>
+
+      <footer className="bottombar">
+        <Filmstrip
+          images={images}
+          currentId={currentId}
+          selection={selection}
+          onSelect={setCurrentId}
+          onToggleSelect={(id) =>
+            setSelection((current) => {
+              const next = new Set(current);
+              if (next.has(id)) next.delete(id);
+              else next.add(id);
+              return next;
+            })
+          }
+        />
+      </footer>
+    </div>
+  );
+}

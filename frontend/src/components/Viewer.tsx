@@ -1,0 +1,238 @@
+/**
+ * The image, plus direct manipulation of the selected mask.
+ *
+ * Masks are dragged on the photo rather than dialled in with numbers, because
+ * "put the bright part here" is a spatial thought. Geometry is stored in
+ * normalized coordinates, so the same handles describe the mask at preview size
+ * and at full export resolution.
+ */
+
+import { useCallback, useRef, useState } from "react";
+import { api } from "../api";
+import type { Edit, Mask } from "../types";
+
+type DragTarget = "move" | "radius-x" | "radius-y" | "rotate" | null;
+
+interface ViewerProps {
+  canvasRef: React.RefObject<HTMLCanvasElement | null>;
+  imageId: string | null;
+  edit: Edit;
+  selectedMask: Mask | null;
+  showOriginal: boolean;
+  compareMode: "none" | "sooc";
+  zoom: number;
+  busy: string | null;
+  onChange: (edit: Edit, label: string) => void;
+  onCommit: () => void;
+}
+
+export function Viewer({
+  canvasRef,
+  imageId,
+  edit,
+  selectedMask,
+  showOriginal,
+  compareMode,
+  zoom,
+  busy,
+  onChange,
+  onCommit,
+}: ViewerProps) {
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<DragTarget>(null);
+
+  const toNormalized = useCallback((event: React.PointerEvent) => {
+    const rect = surfaceRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0.5, y: 0.5 };
+    return {
+      x: Math.min(Math.max((event.clientX - rect.left) / rect.width, -0.5), 1.5),
+      y: Math.min(Math.max((event.clientY - rect.top) / rect.height, -0.5), 1.5),
+    };
+  }, []);
+
+  const handleMove = (event: React.PointerEvent) => {
+    if (!drag || !selectedMask) return;
+    const point = toNormalized(event);
+    const geometry = selectedMask.geometry;
+
+    if (geometry.kind === "radial") {
+      if (drag === "move") {
+        onChange(
+          patchGeometry(edit, selectedMask.id, { ...geometry, cx: point.x, cy: point.y }),
+          "mask.move",
+        );
+      } else if (drag === "radius-x") {
+        onChange(
+          patchGeometry(edit, selectedMask.id, {
+            ...geometry,
+            rx: Math.max(0.02, Math.abs(point.x - geometry.cx)),
+          }),
+          "mask.size",
+        );
+      } else if (drag === "radius-y") {
+        onChange(
+          patchGeometry(edit, selectedMask.id, {
+            ...geometry,
+            ry: Math.max(0.02, Math.abs(point.y - geometry.cy)),
+          }),
+          "mask.size",
+        );
+      }
+    } else if (geometry.kind === "linear") {
+      if (drag === "move") {
+        onChange(
+          patchGeometry(edit, selectedMask.id, { ...geometry, x: point.x, y: point.y }),
+          "mask.move",
+        );
+      } else if (drag === "rotate") {
+        const angle = (Math.atan2(point.x - geometry.x, point.y - geometry.y) * 180) / Math.PI;
+        onChange(patchGeometry(edit, selectedMask.id, { ...geometry, angle }), "mask.angle");
+      } else if (drag === "radius-y") {
+        const distance = Math.hypot(point.x - geometry.x, point.y - geometry.y);
+        onChange(
+          patchGeometry(edit, selectedMask.id, { ...geometry, width: Math.max(0.02, distance * 2) }),
+          "mask.width",
+        );
+      }
+    }
+  };
+
+  const endDrag = () => {
+    if (!drag) return;
+    setDrag(null);
+    onCommit();
+  };
+
+  const startDrag = (target: DragTarget) => (event: React.PointerEvent) => {
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDrag(target);
+  };
+
+  return (
+    <div className="viewer">
+      <div
+        ref={surfaceRef}
+        className="viewer__surface"
+        style={{ transform: `scale(${zoom})` }}
+        onPointerMove={handleMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+      >
+        <canvas ref={canvasRef} className="viewer__canvas" />
+
+        {showOriginal && imageId && (
+          <div className="viewer__overlay-label">Original</div>
+        )}
+
+        {compareMode === "sooc" && imageId && (
+          <img className="viewer__compare" src={api.soocUrl(imageId)} alt="Camera JPEG" />
+        )}
+
+        {selectedMask && !showOriginal && (
+          <svg className="viewer__handles" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <MaskHandles mask={selectedMask} onStart={startDrag} />
+          </svg>
+        )}
+      </div>
+
+      {busy && <div className="viewer__busy">{busy}</div>}
+      {!imageId && <div className="viewer__empty">Select a photo below to start editing</div>}
+    </div>
+  );
+}
+
+function patchGeometry(edit: Edit, maskId: string, geometry: Mask["geometry"]): Edit {
+  return {
+    ...edit,
+    masks: edit.masks.map((mask) => (mask.id === maskId ? { ...mask, geometry } : mask)),
+  };
+}
+
+interface HandlesProps {
+  mask: Mask;
+  onStart: (target: DragTarget) => (event: React.PointerEvent) => void;
+}
+
+function MaskHandles({ mask, onStart }: HandlesProps) {
+  const geometry = mask.geometry;
+
+  if (geometry.kind === "radial") {
+    const cx = geometry.cx * 100;
+    const cy = geometry.cy * 100;
+    return (
+      <g>
+        <ellipse
+          cx={cx}
+          cy={cy}
+          rx={geometry.rx * 100}
+          ry={geometry.ry * 100}
+          className="handle__outline"
+        />
+        <circle cx={cx} cy={cy} r={1.6} className="handle__grip" onPointerDown={onStart("move")} />
+        <circle
+          cx={cx + geometry.rx * 100}
+          cy={cy}
+          r={1.3}
+          className="handle__grip"
+          onPointerDown={onStart("radius-x")}
+        />
+        <circle
+          cx={cx}
+          cy={cy + geometry.ry * 100}
+          r={1.3}
+          className="handle__grip"
+          onPointerDown={onStart("radius-y")}
+        />
+      </g>
+    );
+  }
+
+  if (geometry.kind === "linear") {
+    const x = geometry.x * 100;
+    const y = geometry.y * 100;
+    const radians = (geometry.angle * Math.PI) / 180;
+    // The gradient's edge runs perpendicular to its direction.
+    const dx = Math.cos(radians) * 70;
+    const dy = -Math.sin(radians) * 70;
+    const nx = Math.sin(radians) * geometry.width * 50;
+    const ny = Math.cos(radians) * geometry.width * 50;
+
+    return (
+      <g>
+        <line x1={x - dx} y1={y - dy} x2={x + dx} y2={y + dy} className="handle__outline" />
+        <line
+          x1={x - dx + nx}
+          y1={y - dy + ny}
+          x2={x + dx + nx}
+          y2={y + dy + ny}
+          className="handle__outline handle__outline--faint"
+        />
+        <line
+          x1={x - dx - nx}
+          y1={y - dy - ny}
+          x2={x + dx - nx}
+          y2={y + dy - ny}
+          className="handle__outline handle__outline--faint"
+        />
+        <circle cx={x} cy={y} r={1.6} className="handle__grip" onPointerDown={onStart("move")} />
+        <circle
+          cx={x + nx}
+          cy={y + ny}
+          r={1.3}
+          className="handle__grip"
+          onPointerDown={onStart("radius-y")}
+        />
+        <circle
+          cx={x + Math.sin(radians) * 12}
+          cy={y + Math.cos(radians) * 12}
+          r={1.3}
+          className="handle__grip handle__grip--rotate"
+          onPointerDown={onStart("rotate")}
+        />
+      </g>
+    );
+  }
+
+  return null;
+}

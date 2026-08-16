@@ -54,19 +54,39 @@ Working space is **linear sRGB, scene-referred**. The proxy is decoded with
 survives into the editor — which is what makes "bright and airy" lifts hold
 together instead of clipping.
 
-Shader pass order (mirrors darktable's scene-referred workflow):
+The pipeline is **hybrid**, not purely scene-referred. Exposure and white
+balance run in linear light, where they are physically meaningful; everything
+after that runs in a display domain, where the sliders behave the way a
+Lightroom user expects. darktable's fully scene-referred ordering is more
+defensible in theory but harder to get a pleasing result from by feel, which is
+the opposite of the goal here.
 
-1. White balance (temperature / tint, applied in linear)
+Pass order:
+
+*Linear light*
+1. White balance (temperature / tint), luminance-normalised so it does not
+   double as an exposure control
 2. Exposure (linear multiply)
-3. Highlight rolloff (soft shoulder, prevents hard clipping)
-4. Tone: contrast, highlights, shadows, whites, blacks
-5. Tone curve (Catmull-Rom through control points)
-6. HSL mixer (8 bands × hue/sat/lum)
-7. Colour grading (shadows / midtones / highlights)
-8. Vibrance, saturation
-9. — pass 2: blur —
-10. Clarity (local contrast), sharpen, denoise
-11. Vignette, grain, sRGB output encode
+3. Highlight rolloff (soft exponential shoulder, so lifted exposure compresses
+   toward white rather than clipping flat)
+
+*Display domain (sRGB-encoded)*
+4. Tone regions: highlights, shadows, whites, blacks
+5. Contrast (smoothstep-based, so it cannot crush the endpoints)
+6. Tone curve (monotone cubic — see below)
+7. Dehaze
+8. HSL mixer (8 bands × hue/sat/lum)
+9. Colour grading (shadows / midtones / highlights)
+10. Vibrance (skin-protected), saturation
+
+*Pass 2 + 3: separable blur at quarter resolution*
+
+*Pass 4: neighbourhood effects*
+11. Clarity, edge-aware denoise, unsharp mask, vignette, grain
+
+The tone curve uses **monotone cubic** (Fritsch–Carlson) interpolation rather
+than Catmull-Rom. Catmull-Rom overshoots between closely-spaced handles, which
+shows up in the image as a bright halo where a smooth roll was requested.
 
 Masks are evaluated inside pass 1: the point-op chain is a pure function
 `adjust(rgb, params)`, so each mask re-evaluates it with modified params and
@@ -77,7 +97,10 @@ with no change.
 ### Export
 
 Full-res linear decode is cached server-side and served as **1024px tiles with a
-64px halo** (the halo feeds the neighbourhood-dependent blur/sharpen passes).
+128px halo** (the halo feeds the neighbourhood-dependent blur/sharpen passes).
+128 rather than 64 because clarity's blur reaches ~32px on the 2400px proxy,
+which scales to ~103px on a 40MP frame — a 64px halo would have shown a visible
+grid in the exported file.
 The browser renders each tile through the same shader, assembles a full-size
 canvas, and encodes JPEG q95. The backend writes it to `Exported/` and copies
 EXIF from the camera JPEG.

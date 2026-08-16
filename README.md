@@ -1,0 +1,124 @@
+# Photonic
+
+A local RAW photo editor with a real-time GPU preview. darktable's editing model
+underneath — your RAW is never modified, edits live in sidecars, revert anytime —
+with plain-language sliders, recipe previews rendered on your own photo, and a
+chat box that moves the sliders for you.
+
+Runs entirely on your machine. Nothing is uploaded anywhere.
+
+## Start it
+
+Two processes. From `~/Projects/photonic`:
+
+```bash
+.venv/bin/python -m photonic --folder ~/Pictures/Summer26Trip/Istanbul/Remainder
+```
+
+```bash
+cd frontend && npm run dev
+```
+
+Then open **http://localhost:5173**.
+
+To edit a different shoot, point `--folder` somewhere else.
+
+## Using it
+
+**Pick a look, then tune it.** The recipe tiles at the top right are your actual
+photo rendered under each recipe, plus your camera's own JPEG for reference.
+Click one to load it, then adjust. `Save current…` turns whatever you have into
+a new recipe.
+
+**Sliders.** Grouped Light / Colour / Presence, with the tone curve, colour
+mixer, grading and effects folded away underneath. Double-click any slider to
+reset it.
+
+**Masks** are the part global sliders cannot do — brightening a face without
+flattening the room behind it, or holding a sky down while the foreground opens
+up. Add a Radial or Graduated mask, drag it on the photo, and it gets its own
+set of adjustments. "Limit by brightness" restricts a mask to a tonal range, so
+*brighten her, not the lamp behind her* is one drag plus one slider.
+
+**Chat.** Describe what you want — "brighter and warmer, lift the shadows, but
+hold the signs back so they don't blow out". It looks at the photo as it
+currently appears, and moves the sliders. You see exactly which ones moved, and
+one Undo takes back the whole suggestion.
+
+**Copy a look across the shoot.** Cmd-click photos in the filmstrip to select
+them, then `Copy look →`. Each photo gets the look with its exposure rebalanced
+to its own histogram, so the same +0.4 EV that flattered one frame doesn't blow
+out the next.
+
+**Export** writes a full-resolution JPEG to `Exported/` next to your photos,
+with all camera EXIF preserved. Existing files are never overwritten — a second
+export becomes `-1`, `-2`, and so on.
+
+### Keys
+
+| | |
+|---|---|
+| `\` (hold) | See the original |
+| `←` `→` | Previous / next photo |
+| `⌘Z` / `⇧⌘Z` | Undo / redo |
+| Double-click a slider | Reset it |
+| Cmd-click a thumbnail | Add to selection |
+
+## Your files
+
+Photonic never modifies your RAW or your camera JPEG. Edits are saved
+automatically as XMP sidecars under `.photonic/edits/`:
+
+```
+Remainder/
+  DSCF0452.RAF            ← untouched
+  DSCF0452.JPG            ← untouched
+  DSCF0452.RAF.xmp        ← darktable's sidecar, untouched
+  .photonic/edits/        ← Photonic's edits live here
+  Exported/               ← your finished JPEGs
+```
+
+Photonic deliberately does **not** write darktable-format XMP. darktable stores
+module settings as version-specific packed binary blobs, and a partial
+reimplementation would silently corrupt real edits. The two tools coexist
+without touching each other's work — but they also can't read each other's
+edits.
+
+Deleting `.photonic/` reverts every photo to untouched.
+
+## Speed
+
+Measured on an M2 with a 40MP Fujifilm RAF:
+
+| | |
+|---|---|
+| Open a photo | ~1.3 s |
+| Move a slider | ~2 ms (GPU, every frame) |
+| Chat suggestion | ~12 s |
+| Export one photo | ~35 s |
+
+Opening a photo you've already visited is instant — the last eight decodes stay
+in memory.
+
+## Tests
+
+```bash
+cd backend && ../.venv/bin/python -m pytest ../tests
+```
+
+```bash
+cd frontend && npm test
+```
+
+## Known gaps
+
+- **Brush masks** are wired through the shader and the data model but have no
+  painting UI yet. Radial and Graduated masks work fully.
+- **Crop and straighten** are in the data model but not exposed in the UI.
+- **Preview vs export sharpening.** The preview decodes at half size with a
+  faster demosaic; the export uses full AHD. Tone and colour are identical, and
+  sharpening radii scale with resolution, but fine detail renders slightly
+  differently — the same tradeoff darktable's own preview makes.
+- **Chat costs usage.** Each request is one Opus call against your Claude Code
+  subscription. MCP servers and project settings are disabled for the call,
+  which roughly halves the tokens a default invocation would use.

@@ -1,0 +1,154 @@
+/** Mirrors backend/photonic/schemas.py. Kept in step by the API's validation:
+ *  anything out of range is rejected on save, so drift shows up immediately. */
+
+export const HSL_BANDS = [
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "aqua",
+  "blue",
+  "purple",
+  "magenta",
+] as const;
+
+export type HslBandName = (typeof HSL_BANDS)[number];
+
+export interface HSLBand {
+  hue: number;
+  sat: number;
+  lum: number;
+}
+
+export interface GradeZone {
+  hue: number;
+  sat: number;
+  lum: number;
+}
+
+export interface CurvePoint {
+  x: number;
+  y: number;
+}
+
+export interface Adjustments {
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  whites: number;
+  blacks: number;
+  temperature: number;
+  tint: number;
+  vibrance: number;
+  saturation: number;
+  clarity: number;
+  dehaze: number;
+}
+
+export interface GlobalParams extends Adjustments {
+  curve: CurvePoint[];
+  hsl: Record<string, HSLBand>;
+  grade_shadows: GradeZone;
+  grade_midtones: GradeZone;
+  grade_highlights: GradeZone;
+  grade_blend: number;
+  sharpen: number;
+  denoise: number;
+  vignette: number;
+  grain: number;
+}
+
+export type MaskKind = "radial" | "linear" | "brush";
+
+export interface RadialGeom {
+  kind: "radial";
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  angle: number;
+}
+
+export interface LinearGeom {
+  kind: "linear";
+  x: number;
+  y: number;
+  angle: number;
+  width: number;
+}
+
+export interface BrushStroke {
+  x: number;
+  y: number;
+  radius: number;
+}
+
+export interface BrushGeom {
+  kind: "brush";
+  strokes: BrushStroke[];
+}
+
+export type Geometry = RadialGeom | LinearGeom | BrushGeom;
+
+export interface LumaRange {
+  low: number;
+  high: number;
+  softness: number;
+}
+
+export interface Mask {
+  id: string;
+  name: string;
+  geometry: Geometry;
+  adjustments: Adjustments;
+  feather: number;
+  opacity: number;
+  invert: boolean;
+  luma_range: LumaRange | null;
+  enabled: boolean;
+}
+
+export interface Crop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  angle: number;
+}
+
+export interface Edit {
+  version: number;
+  source: "raw" | "jpeg";
+  globals: GlobalParams;
+  masks: Mask[];
+  crop: Crop;
+  recipe: string | null;
+}
+
+export interface Recipe {
+  id: string;
+  name: string;
+  description: string;
+  globals: GlobalParams;
+  builtin: boolean;
+}
+
+export interface ImageSummary {
+  id: string;
+  has_raw: boolean;
+  has_jpeg: boolean;
+  edited: boolean;
+}
+
+export interface ProxyImage {
+  width: number;
+  height: number;
+  pixels: Uint16Array;
+}
+
+export interface ChatResult {
+  changes: Record<string, number>;
+  explanation: string;
+  edit: Edit;
+}

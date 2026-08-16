@@ -33,8 +33,12 @@ logger = logging.getLogger(__name__)
 # Tiles carry a halo so neighbourhood operations (blur, clarity, sharpen) have
 # real pixels to read at the seams instead of clamped edges, which would
 # otherwise show up as a visible grid in the exported file.
+#
+# The halo must exceed the widest neighbourhood any pass reads. Clarity is the
+# widest: ~32px at the 2400px proxy, which scales to ~103px on a 40MP frame.
+# 128 clears that with room to spare.
 TILE_SIZE = 1024
-TILE_HALO = 64
+TILE_HALO = 128
 
 SOOC_DISPLAY_LONG_EDGE = 2400
 
