@@ -13,7 +13,7 @@ import { CropOverlay } from "./CropOverlay";
 import { isFullFrame } from "../gl/crop";
 import type { Crop, Edit, Mask } from "../types";
 
-type DragTarget = "move" | "radius-x" | "radius-y" | "rotate" | null;
+type DragTarget = "move" | "radius-x" | "radius-y" | "rotate" | `poly-${number}` | null;
 
 interface ViewerProps {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -73,6 +73,16 @@ export function Viewer({
     if (!drag || !selectedMask) return;
     const point = toNormalized(event);
     const geometry = selectedMask.geometry;
+
+    if (typeof drag === "string" && drag.startsWith("poly-")) {
+      if (geometry.kind !== "polygon") return;
+      const index = Number(drag.slice(5));
+      const points = geometry.points.map((existing, i) =>
+        i === index ? { x: point.x, y: point.y } : existing,
+      );
+      onChange(patchGeometry(edit, selectedMask.id, { ...geometry, points }), "mask.polygon");
+      return;
+    }
 
     if (geometry.kind === "radial") {
       if (drag === "move") {
@@ -177,7 +187,24 @@ export function Viewer({
         )}
 
         {selectedMask && !showOriginal && !cropMode && (
-          <svg className="viewer__handles" viewBox="0 0 100 100" preserveAspectRatio="none">
+          <svg
+            className={`viewer__handles ${selectedMask.geometry.kind === "polygon" ? "is-drawing" : ""}`}
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            onPointerDown={(event) => {
+              // Clicking empty space while an outline is selected adds a point,
+              // so tracing a shape is just clicking round it.
+              if (selectedMask.geometry.kind !== "polygon") return;
+              if (event.target !== event.currentTarget) return;
+              const point = toNormalized(event);
+              const points = [...selectedMask.geometry.points, point].slice(0, 24);
+              onChange(
+                patchGeometry(edit, selectedMask.id, { ...selectedMask.geometry, points }),
+                "mask.polygon.add",
+              );
+              onCommit();
+            }}
+          >
             <MaskHandles mask={selectedMask} onStart={startDrag} />
           </svg>
         )}
@@ -231,6 +258,32 @@ function MaskHandles({ mask, onStart }: HandlesProps) {
           className="handle__grip"
           onPointerDown={onStart("radius-y")}
         />
+      </g>
+    );
+  }
+
+  if (geometry.kind === "polygon") {
+    const points = geometry.points;
+    if (points.length === 0) return null;
+
+    const path = points.map((point) => `${point.x * 100},${point.y * 100}`).join(" ");
+    return (
+      <g>
+        {points.length >= 3 ? (
+          <polygon points={path} className="handle__outline" />
+        ) : (
+          <polyline points={path} className="handle__outline handle__outline--faint" />
+        )}
+        {points.map((point, index) => (
+          <circle
+            key={index}
+            cx={point.x * 100}
+            cy={point.y * 100}
+            r={1.3}
+            className="handle__grip"
+            onPointerDown={onStart(`poly-${index}` as DragTarget)}
+          />
+        ))}
       </g>
     );
   }

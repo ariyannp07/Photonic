@@ -12,22 +12,25 @@ import type { ChatResult } from "../types";
 
 interface ChatBoxProps {
   disabled: boolean;
+  notes: string;
   onSend: (request: string) => Promise<ChatResult>;
   onUndo: () => void;
+  onNotesChange: (notes: string) => void;
 }
 
 const EXAMPLES = [
-  "brighter and warmer, lift the shadows",
+  "brighten her face without lifting the background",
   "hold the sky down, open up the foreground",
-  "make it feel like golden hour",
-  "cooler and cleaner, less orange in the skin",
+  "warm the lamps only, don't let them blow out",
+  "make that face mask a bit cooler",
 ];
 
-export function ChatBox({ disabled, onSend, onUndo }: ChatBoxProps) {
+export function ChatBox({ disabled, notes, onSend, onUndo, onNotesChange }: ChatBoxProps) {
   const [request, setRequest] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ChatResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showNotes, setShowNotes] = useState(false);
 
   const submit = async (text: string) => {
     if (!text.trim() || busy || disabled) return;
@@ -92,12 +95,12 @@ export function ChatBox({ disabled, onSend, onUndo }: ChatBoxProps) {
                 <strong>{value > 0 ? "+" : ""}{value}</strong>
               </li>
             ))}
-            {result.edit.masks.length > 0 && (
-              <li>
-                <span>masks added</span>
-                <strong>{result.edit.masks.length}</strong>
+            {result.mask_summary?.map((entry) => (
+              <li key={entry}>
+                <span>mask</span>
+                <strong>{entry}</strong>
               </li>
-            )}
+            ))}
           </ul>
           <button
             type="button"
@@ -111,6 +114,28 @@ export function ChatBox({ disabled, onSend, onUndo }: ChatBoxProps) {
           </button>
         </div>
       )}
+
+      <div className="chat__notes">
+        <button type="button" className="linkbutton" onClick={() => setShowNotes(!showNotes)}>
+          {showNotes ? "▾" : "▸"} Notes on this photo{notes.trim() ? " ●" : ""}
+        </button>
+        {showNotes && (
+          <>
+            <textarea
+              value={notes}
+              onChange={(event) => onNotesChange(event.target.value)}
+              placeholder="What this photo is, and how it should feel…"
+              rows={5}
+              disabled={disabled}
+            />
+            <p className="chat__notehint">
+              Shared with the assistant on every request for this photo, and kept between
+              sessions. It writes here too — what the picture is, what you're going for, what
+              has already been tried.
+            </p>
+          </>
+        )}
+      </div>
     </div>
   );
 }

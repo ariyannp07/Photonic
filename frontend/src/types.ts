@@ -59,7 +59,7 @@ export interface GlobalParams extends Adjustments {
   grain: number;
 }
 
-export type MaskKind = "radial" | "linear" | "brush" | "full";
+export type MaskKind = "radial" | "linear" | "brush" | "full" | "polygon";
 
 /** Recipe masks are defined in tonal or framing terms and survive being copied
  *  between photos; hand-placed ones do not. */
@@ -98,7 +98,19 @@ export interface FullGeom {
   kind: "full";
 }
 
-export type Geometry = RadialGeom | LinearGeom | BrushGeom | FullGeom;
+export interface PolygonPoint {
+  x: number;
+  y: number;
+}
+
+/** An outline traced around a composition element, so a mask fits the
+ *  photograph rather than the photograph fitting the mask. */
+export interface PolygonGeom {
+  kind: "polygon";
+  points: PolygonPoint[];
+}
+
+export type Geometry = RadialGeom | LinearGeom | BrushGeom | FullGeom | PolygonGeom;
 
 export interface LumaRange {
   low: number;
@@ -116,6 +128,8 @@ export interface Mask {
   invert: boolean;
   luma_range: LumaRange | null;
   enabled: boolean;
+  /** What this mask is for, in words. Read and written by the assistant. */
+  note: string;
   origin: MaskOrigin;
 }
 
@@ -168,4 +182,6 @@ export interface ChatResult {
   changes: Record<string, number>;
   explanation: string;
   edit: Edit;
+  notes: string;
+  mask_summary: string[];
 }

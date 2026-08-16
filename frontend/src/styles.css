@@ -160,6 +160,9 @@ button.primary { background: var(--accent-dim); border-color: var(--accent); }
   stroke-width: 0.2; pointer-events: all; cursor: grab;
 }
 .handle__grip--rotate { fill: var(--accent); }
+/* While an outline is selected the whole canvas is a click target for adding
+   points, so the cursor should say so. */
+.viewer__handles.is-drawing { pointer-events: all; cursor: crosshair; }
 
 .viewer__compare {
   position: absolute; inset: 0; width: 100%; height: 100%;
@@ -275,6 +278,21 @@ hr { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
   padding: 2px 0; color: var(--muted); font-size: 11.5px;
 }
 .chat__changes strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+.chat__notes { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.chat__notes textarea {
+  width: 100%; margin-top: 6px; resize: vertical; font: inherit; font-size: 12px;
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 7px;
+}
+.chat__notehint { color: var(--muted); font-size: 10.5px; margin: 5px 0 0; line-height: 1.4; }
+
+.masks__note { display: block; margin-bottom: 8px; }
+.masks__note span { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+.masks__note input {
+  width: 100%; font: inherit; font-size: 12px; padding: 4px 7px;
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
 
 /* ------------------------------------------------------------------ masks */
 

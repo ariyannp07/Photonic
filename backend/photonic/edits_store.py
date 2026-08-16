@@ -48,6 +48,7 @@ _XMP_TEMPLATE = """<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
     xmp:Rating="{rating}"
     xmp:ModifyDate="{modified}">
    <photonic:params>{params}</photonic:params>
+   <photonic:notes>{notes}</photonic:notes>
   </rdf:Description>
  </rdf:RDF>
 </x:xmpmeta>
@@ -97,6 +98,7 @@ def save_sidecar(
         rating=sidecar.rating,
         modified=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         params=_escape(payload),
+        notes=_escape(sidecar.notes),
     )
 
     target = sidecar_path(folder, image_id)
@@ -135,7 +137,10 @@ def load_sidecar(folder: Path, image_id: str) -> Sidecar:
             if raw_flag in ("none", "pick", "reject"):
                 flag = raw_flag  # type: ignore[assignment]
 
-        return Sidecar(edit=edit, rating=rating, flag=flag)
+        notes_element = root.find(f".//{{{PHOTONIC_NS}}}notes")
+        notes = notes_element.text or "" if notes_element is not None else ""
+
+        return Sidecar(edit=edit, rating=rating, flag=flag, notes=notes)
     except (
         ElementTree.ParseError,
         json.JSONDecodeError,
@@ -155,6 +160,14 @@ def save_edit(folder: Path, image_id: str, edit: Edit, source_name: str = "") ->
     """Update only the render parameters, preserving the rating and flag."""
     current = load_sidecar(folder, image_id)
     return save_sidecar(folder, image_id, current.model_copy(update={"edit": edit}), source_name)
+
+
+def save_notes(folder: Path, image_id: str, notes: str, source_name: str = "") -> Sidecar:
+    """Update the photo's notes, preserving the edit and rating."""
+    current = load_sidecar(folder, image_id)
+    updated = current.model_copy(update={"notes": notes[:4000]})
+    save_sidecar(folder, image_id, updated, source_name)
+    return updated
 
 
 def save_rating(

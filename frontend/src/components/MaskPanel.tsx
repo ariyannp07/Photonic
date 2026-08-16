@@ -23,6 +23,11 @@ const MASK_TYPES: { kind: MaskKind; label: string; hint: string }[] = [
   { kind: "radial", label: "Radial", hint: "An oval — faces, lamps, a subject" },
   { kind: "linear", label: "Graduated", hint: "A soft edge — skies, foregrounds" },
   {
+    kind: "polygon",
+    label: "Outline",
+    hint: "Trace a shape around a specific thing — click round it on the photo",
+  },
+  {
     kind: "full",
     label: "Brightness",
     hint: "Selects by brightness, not position — e.g. only the lamps, or only the shade",
@@ -84,7 +89,8 @@ export function MaskPanel({
 
       {edit.masks.length === 0 && (
         <p className="masks__empty">
-          No local adjustments. Add a radial to lift a face, or a graduated mask to hold a sky.
+          No local adjustments. Add a radial to lift a face, a graduated mask to hold a sky,
+          or an outline to trace one thing exactly.
         </p>
       )}
 
@@ -135,6 +141,18 @@ export function MaskPanel({
               onChange={(event) => onToggleOverlay(event.target.checked)}
             />
             Show mask coverage
+          </label>
+
+          <label className="masks__note">
+            <span>What this mask is for</span>
+            <input
+              type="text"
+              value={selected.note}
+              placeholder="e.g. her face — luminous, cooler than the venue"
+              maxLength={300}
+              onChange={(event) => patchMask({ note: event.target.value }, "mask.note")}
+              onBlur={onCommit}
+            />
           </label>
 
           <Slider label="Feather" value={selected.feather} min={0} max={100} defaultValue={60}

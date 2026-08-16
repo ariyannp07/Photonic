@@ -80,6 +80,7 @@ export default function App() {
   const [batch, setBatch] = useState<BatchProgress | null>(null);
   const [failures, setFailures] = useState<{ id: string; error: string }[]>([]);
   const [warm, setWarm] = useState<{ total: number; ready: number; running: boolean } | null>(null);
+  const [notes, setNotes] = useState("");
   const cancelBatchRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -119,17 +120,25 @@ export default function App() {
     const load = async () => {
       setLoadingImage(true);
       setError(null);
+      // Everything below describes one photograph, so none of it should carry
+      // over to the next one.
       setSelectedMaskId(null);
+      setShowMaskOverlay(false);
+      setCropMode(false);
+      setAspectPreset("free");
+      setNotes("");
       try {
-        const [loadedProxy, loadedEdit, size] = await Promise.all([
+        const [loadedProxy, loadedEdit, size, loadedNotes] = await Promise.all([
           api.proxy(currentId),
           api.edit(currentId),
           api.dimensions(currentId).catch(() => null),
+          api.notes(currentId).catch(() => ""),
         ]);
         if (cancelled) return;
         setProxy(loadedProxy);
         setFullResSize(size);
         setHistory(initHistory(loadedEdit));
+        setNotes(loadedNotes);
         editOwnerRef.current = currentId;
       } catch (cause) {
         if (!cancelled) {
@@ -369,9 +378,21 @@ export default function App() {
 
       const result = await api.chat(currentId, request, edit, blob);
       setHistory((current) => pushDiscrete(current, result.edit));
+      setNotes(result.notes);
       return result;
     },
     [currentId, edit],
+  );
+
+  const saveNotes = useCallback(
+    (next: string) => {
+      setNotes(next);
+      if (!currentId) return;
+      void api.saveNotes(currentId, next).catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : "could not save notes");
+      });
+    },
+    [currentId],
   );
 
   const copyLookToSelection = useCallback(async () => {
@@ -670,10 +691,15 @@ export default function App() {
             onSaveCurrent={() => void saveCurrentAsRecipe()}
           />
 
+          {/* Keyed on the photo so the conversation, its result and any error
+              belong to that photo and do not follow you to the next one. */}
           <ChatBox
+            key={currentId ?? "none"}
             disabled={!currentId || busy !== null}
+            notes={notes}
             onSend={runChat}
             onUndo={() => setHistory(undo)}
+            onNotesChange={saveNotes}
           />
 
           <ExportPanel

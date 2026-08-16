@@ -78,6 +78,12 @@ class ChatResponse(BaseModel):
     changes: dict[str, float]
     explanation: str
     edit: Edit
+    notes: str = ""
+    mask_summary: list[str] = Field(default_factory=list)
+
+
+class NotesRequest(BaseModel):
+    notes: str = Field(default="", max_length=4000)
 
 
 class ImageSummary(BaseModel):
@@ -477,21 +483,44 @@ def create_app(
         if not payload:
             raise HTTPException(status_code=400, detail="empty preview image")
 
+        sidecar = edits_store.load_sidecar(state.folder, image_id)
+
         with tempfile.TemporaryDirectory(prefix="photonic-chat-") as workdir:
             preview_path = Path(workdir) / "preview.png"
             preview_path.write_bytes(payload)
             try:
-                suggestion = vision.suggest(preview_path, current, request)
+                suggestion = vision.suggest(preview_path, current, request, sidecar.notes)
             except vision.VisionError as exc:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
 
         updated = vision.apply_suggestion(current, suggestion)
         edits_store.save_edit(state.folder, image_id, updated)
+        if suggestion.notes is not None:
+            edits_store.save_notes(state.folder, image_id, suggestion.notes)
+
         return ChatResponse(
             changes=suggestion.changes,
             explanation=suggestion.explanation,
             edit=updated,
+            notes=suggestion.notes if suggestion.notes is not None else sidecar.notes,
+            mask_summary=[
+                f"{op.action} {op.mask.name if op.mask else op.mask_id}"
+                for op in suggestion.mask_ops
+            ],
         )
+
+    @app.get("/api/notes/{image_id}")
+    def get_notes(image_id: str) -> dict:
+        require_entry(image_id)
+        return {"notes": edits_store.load_sidecar(state.folder, image_id).notes}
+
+    @app.put("/api/notes/{image_id}")
+    def put_notes(image_id: str, request: NotesRequest) -> dict:
+        entry = require_entry(image_id)
+        updated = edits_store.save_notes(
+            state.folder, image_id, request.notes, entry.primary_path.name
+        )
+        return {"notes": updated.notes}
 
     # ------------------------------------------------------------------ export
 

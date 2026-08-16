@@ -117,7 +117,9 @@ export function createMask(kind: MaskKind): Mask {
         ? { kind: "linear", x: 0.5, y: 0.35, angle: 0, width: 0.35 }
         : kind === "full"
           ? { kind: "full" }
-          : { kind: "brush", strokes: [] };
+          : kind === "polygon"
+            ? { kind: "polygon", points: [] }
+            : { kind: "brush", strokes: [] };
 
   const label =
     kind === "radial"
@@ -126,7 +128,9 @@ export function createMask(kind: MaskKind): Mask {
         ? "Graduated"
         : kind === "full"
           ? "Brightness range"
-          : "Brush";
+          : kind === "polygon"
+            ? "Outline"
+            : "Brush";
 
   return {
     id,
@@ -140,6 +144,7 @@ export function createMask(kind: MaskKind): Mask {
     luma_range: kind === "full" ? { low: 0.55, high: 1, softness: 0.25 } : null,
     enabled: true,
     origin: "manual",
+    note: "",
   };
 }
 

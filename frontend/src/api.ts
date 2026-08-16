@@ -123,6 +123,23 @@ export const api = {
     return await response.json();
   },
 
+  notes: async (id: string): Promise<string> => {
+    const body = await getJSON<{ notes: string }>(
+      `/api/notes/${encodeURIComponent(id)}`,
+      "could not load notes",
+    );
+    return body.notes;
+  },
+
+  saveNotes: async (id: string, notes: string): Promise<void> => {
+    const response = await fetch(`/api/notes/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notes }),
+    });
+    if (!response.ok) throw await failure(response, "could not save notes");
+  },
+
   recipes: () => getJSON<Recipe[]>("/api/recipes", "could not load recipes"),
 
   saveRecipe: async (recipe: Recipe): Promise<void> => {

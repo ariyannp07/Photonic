@@ -34,8 +34,10 @@ reset it.
 
 **Masks** are the part global sliders cannot do — brightening a face without
 flattening the room behind it, or holding a sky down while the foreground opens
-up. Add a Radial or Graduated mask, drag it on the photo, and it gets its own
-set of adjustments. "Limit by brightness" restricts a mask to a tonal range, so
+up. Add a Radial, Graduated, **Outline** or Brightness mask, place it on the
+photo, and it gets its own set of adjustments. An Outline is traced: select it
+and click round the thing you want, so the mask follows the actual shape instead
+of catching the wall behind it. "Limit by brightness" restricts a mask to a tonal range, so
 *brighten her, not the lamp behind her* is one drag plus one slider.
 
 **Crop** uses the sensor, not a resize. Press `C`, drag the rectangle, pick an
@@ -47,10 +49,16 @@ full-resolution render, so nothing is upscaled and nothing is resampled unless
 you straighten. Cropped exports are also quicker, since tiles outside the crop
 are never rendered.
 
-**Chat.** Describe what you want — "brighter and warmer, lift the shadows, but
-hold the signs back so they don't blow out". It looks at the photo as it
-currently appears, and moves the sliders. You see exactly which ones moved, and
-one Undo takes back the whole suggestion.
+**Chat.** Describe what you want — "brighten her face without lifting the
+background", "warm the lamps only". It sees the photo as it currently looks
+*and the masks already on it*, so it can work mask by mask: create one, refine
+one you already have ("cooler still"), or remove one. You see exactly what moved
+and one Undo takes back the whole suggestion.
+
+Under the chat is a **Notes** box for that photo — what the picture is, how it
+should feel, what you have already tried. It is sent with every request for that
+photo and kept between sessions, and the assistant writes there too. Each mask
+also has its own note, so five radials do not become five mysteries.
 
 **Copy a look across the shoot.** Tick the checkbox on any thumbnail (it appears
 on hover), or use **Select all shown** to take everything the current filter is

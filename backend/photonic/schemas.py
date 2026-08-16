@@ -153,6 +153,28 @@ class BrushGeom(Frozen):
     strokes: list[BrushStroke] = Field(default_factory=list, max_length=4000)
 
 
+class PolygonPoint(Frozen):
+    x: float = Field(ge=-1.0, le=2.0)
+    y: float = Field(ge=-1.0, le=2.0)
+
+
+# Enough to trace a building, a face, a plate of food; small enough to pack into
+# a texture the shader can read without straining uniform limits.
+MAX_POLYGON_POINTS = 24
+
+
+class PolygonGeom(Frozen):
+    """An arbitrary outline drawn around a composition element.
+
+    Radial and graduated masks are shapes the photograph has to fit; a polygon
+    fits the photograph. It is the difference between "brighten roughly where
+    her face is" and "brighten her, and not the wall behind her".
+    """
+
+    kind: Literal["polygon"] = "polygon"
+    points: list[PolygonPoint] = Field(default_factory=list, max_length=MAX_POLYGON_POINTS)
+
+
 class FullGeom(Frozen):
     """Covers the whole frame. Only useful combined with a luminance range —
     together they express "the highlights" or "the shadows" as a mask, which is
@@ -161,7 +183,7 @@ class FullGeom(Frozen):
     kind: Literal["full"] = "full"
 
 
-Geometry = RadialGeom | LinearGeom | BrushGeom | FullGeom
+Geometry = RadialGeom | LinearGeom | BrushGeom | FullGeom | PolygonGeom
 
 
 class LumaRange(Frozen):
@@ -183,6 +205,12 @@ class Mask(Frozen):
     invert: bool = False
     luma_range: LumaRange | None = None
     enabled: bool = True
+
+    # What this mask is for, in words: "her face — luminous but cooler than the
+    # venue behind her". Lets the assistant reason about a specific mask rather
+    # than guessing which of five radials the user means, and survives between
+    # sessions so the intent is not lost the moment the chat scrolls away.
+    note: str = Field(default="", max_length=300)
 
     # Whether this mask survives being copied to another photo. A mask that
     # came from a recipe is defined in tonal or framing terms ("the
@@ -237,6 +265,12 @@ class Sidecar(Frozen):
     edit: Edit = Field(default_factory=Edit)
     rating: int = Field(default=0, ge=0, le=MAX_RATING)
     flag: PhotoFlag = "none"
+
+    # A scratchpad for this photograph: what the picture is, what it is meant to
+    # feel like, what has already been tried. Written by the user or by the
+    # assistant, and read back to the assistant on every request so a
+    # conversation about one photo can pick up where it left off.
+    notes: str = Field(default="", max_length=4000)
 
 
 class Recipe(Frozen):

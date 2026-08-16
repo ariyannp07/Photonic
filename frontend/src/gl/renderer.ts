@@ -12,6 +12,7 @@ import {
   FINISH_FRAGMENT_SHADER,
   maskKindCode,
   MAX_MASKS,
+  MAX_POLYGON_POINTS,
   POINT_FRAGMENT_SHADER,
   VERTEX_SHADER,
 } from "./shaders";
@@ -101,6 +102,7 @@ export class Renderer {
   private sourceTexture: WebGLTexture;
   private curveTexture: WebGLTexture;
   private brushTexture: WebGLTexture;
+  private polyTexture: WebGLTexture;
 
   private pointTarget: RenderTarget | null = null;
   private blurTargetA: RenderTarget | null = null;
@@ -150,6 +152,7 @@ export class Renderer {
     this.sourceTexture = this.createTexture();
     this.curveTexture = this.createTexture();
     this.brushTexture = this.createBrushArray();
+    this.polyTexture = this.createPolygonTexture();
   }
 
   private createTexture(): WebGLTexture {
@@ -185,6 +188,25 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return texture;
+  }
+
+  /** One row per mask, one texel per polygon point. Read with texelFetch, so
+   *  it needs no filtering and float precision is safe. */
+  private createPolygonTexture(): WebGLTexture {
+    const gl = this.gl;
+    const texture = gl.createTexture();
+    if (!texture) throw new RendererError("could not create polygon texture");
+
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(
+      gl.TEXTURE_2D, 0, gl.RGBA32F, MAX_POLYGON_POINTS, MAX_MASKS, 0,
+      gl.RGBA, gl.FLOAT, new Float32Array(MAX_POLYGON_POINTS * MAX_MASKS * 4),
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return texture;
   }
 
@@ -360,6 +382,8 @@ export class Renderer {
       const a0 = new Float32Array(MAX_MASKS * 4);
       const a1 = new Float32Array(MAX_MASKS * 4);
       const a2 = new Float32Array(MAX_MASKS * 4);
+      const polyCounts = new Int32Array(MAX_MASKS);
+      const polyPoints = new Float32Array(MAX_POLYGON_POINTS * MAX_MASKS * 4);
 
       active.forEach((mask: Mask, i) => {
         const adjustments = mask.adjustments;
@@ -374,6 +398,17 @@ export class Renderer {
         } else if (mask.geometry.kind === "linear") {
           geom.set([mask.geometry.x, mask.geometry.y, 0, mask.geometry.width], i * 4);
           angle[i] = mask.geometry.angle;
+        } else if (mask.geometry.kind === "polygon") {
+          const points = mask.geometry.points.slice(0, MAX_POLYGON_POINTS);
+          // Fewer than three points is not an outline; leave the mask inert
+          // rather than rendering a degenerate shape while it is being drawn.
+          polyCounts[i] = points.length >= 3 ? points.length : 0;
+          points.forEach((point, index) => {
+            const offset = (i * MAX_POLYGON_POINTS + index) * 4;
+            // Stored aspect-corrected to match how the shader measures distance.
+            polyPoints[offset] = point.x * aspect;
+            polyPoints[offset + 1] = point.y;
+          });
         }
 
         feather[i] = mask.feather;
@@ -412,6 +447,15 @@ export class Renderer {
       gl.uniform4fv(uniform("uMaskA0"), a0);
       gl.uniform4fv(uniform("uMaskA1"), a1);
       gl.uniform4fv(uniform("uMaskA2"), a2);
+      gl.uniform1iv(uniform("uPolyCount"), polyCounts);
+
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.polyTexture);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D, 0, 0, 0, MAX_POLYGON_POINTS, MAX_MASKS,
+        gl.RGBA, gl.FLOAT, polyPoints,
+      );
+      gl.uniform1i(uniform("uPolyPoints"), 3);
     }
   }
 

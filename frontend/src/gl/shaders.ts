@@ -19,6 +19,7 @@
  */
 
 export const MAX_MASKS = 8;
+export const MAX_POLYGON_POINTS = 24;
 
 /**
  * Geometry kind -> the integer the shader switches on.
@@ -37,6 +38,8 @@ export function maskKindCode(kind: string): number {
       return 2;
     case "full":
       return 3;
+    case "polygon":
+      return 4;
     default:
       throw new Error(`unknown mask geometry: ${kind}`);
   }
@@ -111,6 +114,12 @@ uniform sampler2D uSource;
 uniform sampler2D uCurve;
 uniform sampler2DArray uBrushMasks;
 uniform bool uFlipSource;
+
+// Polygon outlines live in a texture rather than uniform arrays: eight masks of
+// twenty-four points would be 192 vec2 uniforms, which crowds the limit on
+// weaker GPUs. Row = mask index, column = point, rg = the point.
+uniform sampler2D uPolyPoints;
+uniform int uPolyCount[${MAX_MASKS}];
 
 uniform vec4 uGlobalA0;
 uniform vec4 uGlobalA1;
@@ -339,6 +348,38 @@ vec3 applyDehaze(vec3 c, float amount) {
   return mix(vec3(l), lifted, 1.0 + (amount / 100.0) * 0.15);
 }
 
+/**
+ * Signed distance to a polygon: negative inside, positive outside.
+ *
+ * Distance rather than a plain inside/outside test, because a hard-edged mask
+ * on a photograph looks like a cut-out. Having the distance lets the edge be
+ * feathered by a real width.
+ */
+float polygonDistance(int mask, vec2 p, int count) {
+  vec2 first = texelFetch(uPolyPoints, ivec2(0, mask), 0).xy;
+  float d = dot(p - first, p - first);
+  float sign = 1.0;
+
+  for (int i = 0; i < ${MAX_POLYGON_POINTS}; i++) {
+    if (i >= count) break;
+    int j = (i == 0) ? count - 1 : i - 1;
+
+    vec2 pi = texelFetch(uPolyPoints, ivec2(i, mask), 0).xy;
+    vec2 pj = texelFetch(uPolyPoints, ivec2(j, mask), 0).xy;
+
+    vec2 e = pj - pi;
+    vec2 w = p - pi;
+    vec2 b = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-9), 0.0, 1.0);
+    d = min(d, dot(b, b));
+
+    // Winding test: an odd number of crossings means the point is inside.
+    bvec3 c = bvec3(p.y >= pi.y, p.y < pj.y, e.x * w.y > e.y * w.x);
+    if (all(c) || all(not(c))) sign = -sign;
+  }
+
+  return sign * sqrt(d);
+}
+
 float maskWeight(int i, vec2 uv, float refLuma) {
   float w = 0.0;
   int kind = uMaskKind[i];
@@ -361,6 +402,16 @@ float maskWeight(int i, vec2 uv, float refLuma) {
   } else if (kind == 3) {
     // Whole frame; the luminance range below is what gives it shape.
     w = 1.0;
+  } else if (kind == 4) {
+    int count = uPolyCount[i];
+    if (count >= 3) {
+      // Measured in aspect-corrected space so the feather is the same width all
+      // the way round, rather than wider on the long axis.
+      vec2 p = uv * vec2(uAspect, 1.0);
+      float d = polygonDistance(i, p, count);
+      float band = max(feather * 0.25, 0.002);
+      w = 1.0 - smoothstep(-band, band, d);
+    }
   } else {
     w = texture(uBrushMasks, vec3(uv, float(i))).r;
   }
