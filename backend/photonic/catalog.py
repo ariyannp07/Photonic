@@ -1,0 +1,90 @@
+"""Photo folder scanning.
+
+Pairs each RAW file with its camera JPEG (Fujifilm shoots RAF+JPG together) so
+the UI can show the out-of-camera rendering as a reference alongside the edit.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+RAW_SUFFIXES = frozenset({".raf", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf", ".rw2"})
+JPEG_SUFFIXES = frozenset({".jpg", ".jpeg"})
+
+# Photonic's own state lives here; darktable's sidecars sit beside the RAW files
+# and are never read or written.
+STATE_DIRNAME = ".photonic"
+EXPORT_DIRNAME = "Exported"
+
+
+@dataclass(frozen=True)
+class ImageEntry:
+    """One photo: a RAW file, optionally with its camera JPEG counterpart.
+
+    `id` is the filename stem, which is stable and URL-safe for Fuji/Canon/Nikon
+    naming. Collisions across subfolders are avoided by scanning one folder only.
+    """
+
+    id: str
+    raw_path: Path | None
+    jpeg_path: Path | None
+
+    @property
+    def primary_path(self) -> Path:
+        """The file to decode. RAW wins when both are present."""
+        path = self.raw_path or self.jpeg_path
+        if path is None:  # pragma: no cover - constructor forbids this
+            raise ValueError(f"image {self.id} has no backing file")
+        return path
+
+    @property
+    def has_raw(self) -> bool:
+        return self.raw_path is not None
+
+
+class CatalogError(Exception):
+    """Raised when a folder cannot be used as a catalog."""
+
+
+def scan_folder(folder: Path) -> list[ImageEntry]:
+    """Return every image in `folder`, sorted by filename.
+
+    Non-recursive by design: the workflow is one shoot folder at a time, and
+    recursing would make stem-based IDs ambiguous.
+    """
+    if not folder.exists():
+        raise CatalogError(f"folder does not exist: {folder}")
+    if not folder.is_dir():
+        raise CatalogError(f"not a directory: {folder}")
+
+    raws: dict[str, Path] = {}
+    jpegs: dict[str, Path] = {}
+
+    for path in folder.iterdir():
+        if not path.is_file() or path.name.startswith("."):
+            continue
+        suffix = path.suffix.lower()
+        if suffix in RAW_SUFFIXES:
+            raws[path.stem] = path
+        elif suffix in JPEG_SUFFIXES:
+            jpegs[path.stem] = path
+
+    entries = [
+        ImageEntry(id=stem, raw_path=raws.get(stem), jpeg_path=jpegs.get(stem))
+        for stem in sorted(raws.keys() | jpegs.keys())
+    ]
+    return entries
+
+
+def state_dir(folder: Path) -> Path:
+    """Photonic's state directory for a photo folder, created on demand."""
+    path = folder / STATE_DIRNAME
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def export_dir(folder: Path) -> Path:
+    path = folder / EXPORT_DIRNAME
+    path.mkdir(parents=True, exist_ok=True)
+    return path

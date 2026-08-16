@@ -1,0 +1,156 @@
+"""RAW decoding to linear scene-referred float.
+
+Two decode paths share one set of colour settings so the proxy and the export
+agree on tone and colour:
+
+  * `decode_proxy`  — half-size demosaic, downscaled. ~1.3 s on a 40MP RAF.
+  * `decode_full`   — full AHD demosaic. ~16.5 s, used only at export time.
+
+Both return linear (gamma 1.0) data with camera white balance applied and
+auto-brightening disabled, which preserves the highlight headroom that makes
+bright, airy renderings hold together instead of clipping.
+"""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import numpy as np
+import rawpy
+from PIL import Image
+
+# Long-edge size of the editing proxy. 2400px is sharp enough to judge an edit
+# on a retina display while keeping the GPU texture at ~30 MB.
+PROXY_LONG_EDGE = 2400
+
+_COMMON_KWARGS = dict(
+    output_bps=16,
+    no_auto_bright=True,
+    use_camera_wb=True,
+    gamma=(1, 1),
+    output_color=rawpy.ColorSpace.sRGB,
+)
+
+
+class DecodeError(Exception):
+    """Raised when a file cannot be decoded."""
+
+
+def _to_linear_rgba(rgb16: np.ndarray) -> np.ndarray:
+    """uint16 linear RGB -> float16 linear RGBA in [0,1], alpha = 1.
+
+    RGBA rather than RGB because 4-channel uploads avoid row-alignment
+    surprises across GL drivers. float16 because its precision is finest near
+    zero, which is exactly where linear data needs it once sRGB encoding
+    stretches the shadows back out.
+    """
+    rgb = rgb16.astype(np.float32) / 65535.0
+    alpha = np.ones((*rgb.shape[:2], 1), dtype=np.float32)
+    return np.concatenate([rgb, alpha], axis=2).astype(np.float16)
+
+
+def _resize_linear(rgb: np.ndarray, long_edge: int) -> np.ndarray:
+    """Lanczos-downscale float32 HxWx3, per channel.
+
+    Resizing happens in linear light, which is correct but unusual: most
+    resizers work on gamma-encoded data and darken fine detail slightly.
+    """
+    height, width = rgb.shape[:2]
+    scale = long_edge / max(height, width)
+    if scale >= 1.0:
+        return rgb
+
+    target = (max(1, round(width * scale)), max(1, round(height * scale)))
+    channels = [
+        np.asarray(Image.fromarray(rgb[:, :, c], mode="F").resize(target, Image.LANCZOS))
+        for c in range(rgb.shape[2])
+    ]
+    return np.stack(channels, axis=2)
+
+
+def _is_raw(path: Path) -> bool:
+    return path.suffix.lower() not in {".jpg", ".jpeg"}
+
+
+def _decode_jpeg_linear(path: Path) -> np.ndarray:
+    """Load a JPEG and linearise it, so JPEG-sourced edits run the same shader.
+
+    Inverse sRGB transfer, not a plain 2.2 power, so mid-greys land where the
+    RAW path puts them.
+    """
+    with Image.open(path) as img:
+        srgb = np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
+    linear = np.where(
+        srgb <= 0.04045,
+        srgb / 12.92,
+        np.power((srgb + 0.055) / 1.055, 2.4),
+    )
+    return linear.astype(np.float32)
+
+
+def decode_proxy(path: Path, long_edge: int = PROXY_LONG_EDGE) -> np.ndarray:
+    """Decode to a linear float16 RGBA proxy, long edge `long_edge`."""
+    try:
+        if not _is_raw(path):
+            linear = _resize_linear(_decode_jpeg_linear(path), long_edge)
+            return _to_linear_rgba(np.clip(linear * 65535.0, 0, 65535).astype(np.uint16))
+
+        with rawpy.imread(str(path)) as raw:
+            rgb16 = raw.postprocess(
+                half_size=True,
+                demosaic_algorithm=rawpy.DemosaicAlgorithm.LINEAR,
+                **_COMMON_KWARGS,
+            )
+    except (rawpy.LibRawError, OSError, ValueError) as exc:
+        raise DecodeError(f"could not decode {path.name}: {exc}") from exc
+
+    linear = _resize_linear(rgb16.astype(np.float32) / 65535.0, long_edge)
+    alpha = np.ones((*linear.shape[:2], 1), dtype=np.float32)
+    return np.concatenate([linear, alpha], axis=2).astype(np.float16)
+
+
+def decode_full(path: Path) -> np.ndarray:
+    """Decode at full resolution for export. Slow; callers should cache."""
+    try:
+        if not _is_raw(path):
+            linear = _decode_jpeg_linear(path)
+            alpha = np.ones((*linear.shape[:2], 1), dtype=np.float32)
+            return np.concatenate([linear, alpha], axis=2).astype(np.float16)
+
+        with rawpy.imread(str(path)) as raw:
+            rgb16 = raw.postprocess(
+                demosaic_algorithm=rawpy.DemosaicAlgorithm.AHD,
+                **_COMMON_KWARGS,
+            )
+    except (rawpy.LibRawError, OSError, ValueError) as exc:
+        raise DecodeError(f"could not decode {path.name}: {exc}") from exc
+
+    return _to_linear_rgba(rgb16)
+
+
+def extract_thumbnail(path: Path, max_edge: int = 400) -> bytes:
+    """Return JPEG bytes for the filmstrip.
+
+    Uses the RAW's embedded preview, which is effectively free (~10 ms) versus
+    a full decode.
+    """
+    try:
+        if _is_raw(path):
+            with rawpy.imread(str(path)) as raw:
+                thumb = raw.extract_thumb()
+            if thumb.format is rawpy.ThumbFormat.JPEG:
+                source = Image.open(io.BytesIO(thumb.data))
+            else:
+                source = Image.fromarray(thumb.data)
+        else:
+            source = Image.open(path)
+
+        with source:
+            image = source.convert("RGB")
+            image.thumbnail((max_edge, max_edge), Image.LANCZOS)
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=82)
+            return buffer.getvalue()
+    except (rawpy.LibRawError, OSError, ValueError) as exc:
+        raise DecodeError(f"could not read thumbnail for {path.name}: {exc}") from exc
