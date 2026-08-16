@@ -10,6 +10,7 @@ import { buildCurveLUT, LUT_SIZE } from "./curve";
 import {
   BLUR_FRAGMENT_SHADER,
   FINISH_FRAGMENT_SHADER,
+  maskKindCode,
   MAX_MASKS,
   POINT_FRAGMENT_SHADER,
   VERTEX_SHADER,
@@ -335,19 +336,17 @@ export class Renderer {
 
       active.forEach((mask: Mask, i) => {
         const adjustments = mask.adjustments;
+        kinds[i] = maskKindCode(mask.geometry.kind);
+
         if (mask.geometry.kind === "radial") {
-          kinds[i] = 0;
           geom.set(
             [mask.geometry.cx, mask.geometry.cy, mask.geometry.rx, mask.geometry.ry],
             i * 4,
           );
           angle[i] = mask.geometry.angle;
         } else if (mask.geometry.kind === "linear") {
-          kinds[i] = 1;
           geom.set([mask.geometry.x, mask.geometry.y, 0, mask.geometry.width], i * 4);
           angle[i] = mask.geometry.angle;
-        } else {
-          kinds[i] = 2;
         }
 
         feather[i] = mask.feather;

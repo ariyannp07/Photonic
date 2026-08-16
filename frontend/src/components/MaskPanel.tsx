@@ -22,6 +22,11 @@ interface MaskPanelProps {
 const MASK_TYPES: { kind: MaskKind; label: string; hint: string }[] = [
   { kind: "radial", label: "Radial", hint: "An oval — faces, lamps, a subject" },
   { kind: "linear", label: "Graduated", hint: "A soft edge — skies, foregrounds" },
+  {
+    kind: "full",
+    label: "Brightness",
+    hint: "Selects by brightness, not position — e.g. only the lamps, or only the shade",
+  },
 ];
 
 export function MaskPanel({

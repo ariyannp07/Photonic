@@ -67,11 +67,38 @@ Pass order:
 1. White balance (temperature / tint), luminance-normalised so it does not
    double as an exposure control
 2. Exposure (linear multiply)
-3. Highlight rolloff (soft exponential shoulder, so lifted exposure compresses
-   toward white rather than clipping flat)
+3. **Base curve** — a fixed 3.5× gain followed by an ACES filmic fit
+
+### The base curve, and why it is not optional
+
+A Fujifilm RAF decoded with camera white balance and `no_auto_bright` sits about
+**1.8 stops below** where the camera's own JPEG places middle grey. That is
+sensor headroom the manufacturer reserves for highlight recovery, and every RAW
+developer applies a base rendering to bring it back.
+
+Photonic originally had none, with three consequences that all looked like
+separate problems:
+
+* Photos opened dark and flat — measured p50 of 52 against the camera JPEG's 110.
+* The filmstrip thumbnail (the camera's JPEG) visibly disagreed with the editor.
+* Recipes reached for large shadow lifts to compensate, which produced haze.
+
+The fix is a fixed gain plus a filmic curve, verified against the camera's own
+rendering across daylight, overcast and night frames:
+
+| Frame | Camera JPEG (p2/p50/p98, std) | Photonic neutral |
+|---|---|---|
+| DSCF0435 | 7 / 114 / 195, 68 | 8 / 120 / 197, 68 |
+| DSCF0443 | 16 / 110 / 134, 39 | 19 / 112 / 139, 38 |
+| DSCF0452 | 6 / 44 / 202, 50 | 5 / 46 / 218, 53 |
+
+The gain is deliberately **fixed**, not scene-adaptive: an auto-brightness that
+varies per frame would make a look land differently on every photo and break
+copy-look.
 
 *Display domain (sRGB-encoded)*
-4. Tone regions: highlights, shadows, whites, blacks
+4. Tone regions: highlights and shadows as **gamma** adjustments; whites and
+   blacks as endpoint moves (see below)
 5. Contrast (smoothstep-based, so it cannot crush the endpoints)
 6. Tone curve (monotone cubic — see below)
 7. Dehaze
@@ -87,6 +114,52 @@ Pass order:
 The tone curve uses **monotone cubic** (Fritsch–Carlson) interpolation rather
 than Catmull-Rom. Catmull-Rom overshoots between closely-spaced handles, which
 shows up in the image as a bright halo where a smooth roll was requested.
+
+### Shadows and highlights are gamma moves, not offsets
+
+The intuitive formulation is additive:
+
+    c += k * weight(luma) * (1 - c)
+
+It is a trap. A darker pixel gets both a larger `weight` and a larger `(1 - c)`,
+so the two terms compound and every tone below the pivot converges on the same
+output value. Measured on a real frame at `shadows +36`, it took a 13..63 range
+to 98..103 — a flat grey card. That was the source of the "everything looks
+hazy" failure.
+
+Shadows and highlights are therefore **gamma adjustments** blended by a region
+weight. Gamma is monotonic and expands the region it lifts, so shadow detail
+separates rather than collapsing. Whites and blacks are endpoint moves, which is
+what those controls actually mean and what lets a recipe set a deliberate black
+point without fogging the frame.
+
+### Colour grading strength
+
+Grading pushes chroma only — the tint's own luminance is subtracted, so it moves
+colour rather than brightness. The scaling factor is load-bearing: at the
+original 0.5, a grading strength of 12 shifted pixels by roughly 3/255, which is
+invisible, and every "look" collapsed into the same neutral rendering.
+
+## Recipes
+
+Recipes are built from **colour first** — split-toning between tonal zones,
+hue-band shaping, curve shape — with tonal masks doing local work. Exposure and
+shadow moves stay deliberately small, because leaning on them is what flattens a
+photograph.
+
+Recipes carry masks, restricted to two forms that mean the same thing in any
+photograph:
+
+* a **luminance range** (`full` geometry + range) — "the lamps", "the shade"
+* a **gradient from a frame edge** (`linear`) — "the sky"
+
+A hand-placed radial is tied to where the subject happens to sit, so masks are
+tagged `origin: manual | recipe`, and only recipe masks travel when a look is
+copied across a selection.
+
+`tests/test_recipe_design.py` encodes these constraints — maximum shadow lift,
+minimum grading strength, hue separation between zones, mask transferability —
+so the haze cannot come back unnoticed.
 
 Masks are evaluated inside pass 1: the point-op chain is a pure function
 `adjust(rgb, params)`, so each mask re-evaluates it with modified params and

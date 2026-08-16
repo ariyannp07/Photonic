@@ -20,6 +20,28 @@
 
 export const MAX_MASKS = 8;
 
+/**
+ * Geometry kind -> the integer the shader switches on.
+ *
+ * Kept as a named function rather than an inline chain because a missing case
+ * fails silently: an unmapped kind fell through to the brush branch, sampled an
+ * empty texture, and the mask simply did nothing with no error anywhere.
+ */
+export function maskKindCode(kind: string): number {
+  switch (kind) {
+    case "radial":
+      return 0;
+    case "linear":
+      return 1;
+    case "brush":
+      return 2;
+    case "full":
+      return 3;
+    default:
+      throw new Error(`unknown mask geometry: ${kind}`);
+  }
+}
+
 /** Fullscreen triangle. UVs are GL-oriented (v=0 at the bottom). */
 export const VERTEX_SHADER = `#version 300 es
 in vec2 aPos;
@@ -136,12 +158,21 @@ vec3 whiteBalance(vec3 c, float temp, float tint) {
   return c * gain / max(dot(gain, LUMA), 1e-4);
 }
 
-vec3 highlightRolloff(vec3 c) {
-  // Soft shoulder: lifted exposure compresses toward white instead of clipping
-  // flat, which is what keeps bright renderings from going plastic.
-  const float k = 0.80;
-  vec3 over = max(c - k, 0.0);
-  return min(c, vec3(k)) + (1.0 - k) * (1.0 - exp(-over / (1.0 - k)));
+// Fujifilm RAWs decoded with camera white balance and no auto-brightening sit
+// roughly 1.8 stops below where the camera's own JPEG places middle grey —
+// sensor headroom the manufacturer leaves for highlight recovery. Every RAW
+// developer applies a base rendering to bring that back; without one the
+// editor opens every photo dark and flat, and the user reaches for shadow
+// lifts to compensate, which is what produces a hazy result.
+const float BASELINE_GAIN = 3.5;
+
+// Narkowicz ACES filmic fit. Supplies the toe and shoulder that make a linear
+// scene look like a photograph: contrast through the midtones, highlights that
+// roll off instead of clipping flat.
+vec3 baseCurve(vec3 x) {
+  x = max(x * BASELINE_GAIN, 0.0);
+  const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
 vec3 applyContrast(vec3 c, float amount) {
@@ -151,18 +182,49 @@ vec3 applyContrast(vec3 c, float amount) {
   return k >= 0.0 ? mix(x, s, k) : mix(x, 2.0 * x - s, -k);
 }
 
+/*
+ * Shadows and highlights as *gamma* adjustments, not additive offsets.
+ *
+ * The obvious formulation, c += k * weight(c) * (1 - c), is a trap: darker
+ * pixels get both a larger weight and a larger (1 - c) term, so every tone
+ * below the pivot converges on the same value. At shadows +36 it flattened a
+ * frame from a 13..63 range to 98..103 — a uniform grey. That is the haze.
+ *
+ * A gamma adjustment is monotonic and expands the region it lifts, so shadow
+ * detail separates instead of collapsing.
+ */
 vec3 applyToneRegions(vec3 c, float hi, float sh, float wh, float bl) {
+  c = clamp(c, 0.0, 1.0);
   float l = luma(c);
-  float hw = smoothstep(0.45, 1.0, l);
-  float sw = 1.0 - smoothstep(0.0, 0.55, l);
-  float ww = smoothstep(0.65, 1.0, l);
-  float bw = 1.0 - smoothstep(0.0, 0.35, l);
 
-  c += (hi / 100.0) * hw * (hi > 0.0 ? (1.0 - c) : c);
-  c += (sh / 100.0) * sw * (sh > 0.0 ? (1.0 - c) : c);
-  c += 0.8 * (wh / 100.0) * ww * (wh > 0.0 ? (1.0 - c) : c);
-  c += 0.8 * (bl / 100.0) * bw * (bl > 0.0 ? (1.0 - c) : c);
-  return c;
+  if (sh != 0.0) {
+    float k = sh / 100.0;
+    float weight = 1.0 - smoothstep(0.0, 0.6, l);
+    vec3 gammaed = pow(c, vec3(k > 0.0 ? 1.0 / (1.0 + k * 1.3) : 1.0 - k * 1.3));
+    c = mix(c, gammaed, weight);
+  }
+
+  if (hi != 0.0) {
+    float k = hi / 100.0;
+    float weight = smoothstep(0.35, 1.0, l);
+    vec3 gammaed = pow(c, vec3(k > 0.0 ? 1.0 / (1.0 + k * 1.3) : 1.0 - k * 1.3));
+    c = mix(c, gammaed, weight);
+  }
+
+  // Whites and blacks are endpoint moves rather than regional ones — that is
+  // what those controls mean, and it is what lets a recipe set a deliberate
+  // black point instead of fogging the frame.
+  if (bl != 0.0) {
+    float k = (bl / 100.0) * 0.18;
+    c = k > 0.0 ? c * (1.0 - k) + k : clamp((c + k) / (1.0 + k), 0.0, 1.0);
+  }
+
+  if (wh != 0.0) {
+    float k = (wh / 100.0) * 0.25;
+    c = clamp(c / max(1.0 - k, 0.2), 0.0, 1.0);
+  }
+
+  return clamp(c, 0.0, 1.0);
 }
 
 vec3 applyCurve(vec3 c) {
@@ -226,7 +288,11 @@ vec3 applyGrading(vec3 c) {
     vec3 z = zones[i];
     if (z.y <= 0.0 && z.z == 0.0) continue;
     vec3 tintColor = hsv2rgb(vec3(z.x / 360.0, 1.0, 1.0));
-    vec3 push = (tintColor - vec3(luma(tintColor))) * (z.y / 100.0) * 0.5;
+    // Chroma-only push: subtracting the tint's own luminance keeps grading a
+    // colour move rather than a brightness one. The 1.2 factor is deliberate —
+    // at the previous 0.5, a strength of 12 shifted pixels by 3/255, which is
+    // invisible, so every "look" collapsed into the same neutral rendering.
+    vec3 push = (tintColor - vec3(luma(tintColor))) * (z.y / 100.0) * 1.2;
     result += weights[i] * blend * push;
     result += weights[i] * blend * (z.z / 100.0) * 0.3;
   }
@@ -277,6 +343,9 @@ float maskWeight(int i, vec2 uv, float refLuma) {
     vec2 dir = vec2(sin(a), cos(a));
     float t = dot(uv - g.xy, dir) / max(g.w, 1e-4);
     w = 1.0 - smoothstep(-0.5 * feather, 0.5 * feather, t);
+  } else if (kind == 3) {
+    // Whole frame; the luminance range below is what gives it shape.
+    w = 1.0;
   } else {
     w = texture(uBrushMasks, vec3(uv, float(i))).r;
   }
@@ -296,10 +365,10 @@ void main() {
   vec2 sampleUV = uFlipSource ? vec2(vUV.x, 1.0 - vUV.y) : vUV;
   vec3 src = texture(uSource, sampleUV).rgb;
 
-  // Reference luminance for luminance-range masks: the frame as it would look
-  // under global exposure alone, so a range selection does not chase its own
-  // tail as masked adjustments change brightness.
-  float refLuma = luma(toDisplay(src * exp2(uGlobalA0.x)));
+  // Reference luminance for luminance-range masks: the frame as the base
+  // rendering shows it, so a range selection means the same thing the user sees
+  // and does not chase its own tail as masked adjustments change brightness.
+  float refLuma = luma(toDisplay(baseCurve(src * exp2(uGlobalA0.x))));
 
   vec4 a0 = uGlobalA0;
   vec4 a1 = uGlobalA1;
@@ -323,7 +392,7 @@ void main() {
   // --- linear light ---
   vec3 c = whiteBalance(src, a1.z, a1.w);
   c *= exp2(a0.x);
-  c = highlightRolloff(c);
+  c = baseCurve(c);
 
   // --- display domain ---
   c = toDisplay(c);

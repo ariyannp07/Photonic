@@ -115,20 +115,31 @@ export function createMask(kind: MaskKind): Mask {
       ? { kind: "radial", cx: 0.5, cy: 0.5, rx: 0.28, ry: 0.28, angle: 0 }
       : kind === "linear"
         ? { kind: "linear", x: 0.5, y: 0.35, angle: 0, width: 0.35 }
-        : { kind: "brush", strokes: [] };
+        : kind === "full"
+          ? { kind: "full" }
+          : { kind: "brush", strokes: [] };
 
-  const label = kind === "radial" ? "Radial" : kind === "linear" ? "Graduated" : "Brush";
+  const label =
+    kind === "radial"
+      ? "Radial"
+      : kind === "linear"
+        ? "Graduated"
+        : kind === "full"
+          ? "Brightness range"
+          : "Brush";
 
   return {
     id,
     name: label,
     geometry,
     adjustments: { ...NEUTRAL_ADJUSTMENTS },
-    feather: 60,
+    // A whole-frame mask is meaningless without a range, so it arrives with one.
+    feather: kind === "full" ? 0 : 60,
     opacity: 100,
     invert: false,
-    luma_range: null,
+    luma_range: kind === "full" ? { low: 0.55, high: 1, softness: 0.25 } : null,
     enabled: true,
+    origin: "manual",
   };
 }
 

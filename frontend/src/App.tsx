@@ -201,18 +201,21 @@ export default function App() {
     setHistory((current) => ({ ...current, lastLabel: null, lastAt: 0 }));
   }, []);
 
-  const applyRecipe = useCallback(
-    (recipe: Recipe) => {
-      setHistory((current) =>
-        pushDiscrete(current, {
-          ...current.present,
-          globals: recipe.globals,
-          recipe: recipe.id,
-        }),
-      );
-    },
-    [],
-  );
+  const applyRecipe = useCallback((recipe: Recipe) => {
+    setHistory((current) =>
+      pushDiscrete(current, {
+        ...current.present,
+        globals: recipe.globals,
+        // Swap out the previous recipe's masks but keep anything the user drew
+        // by hand — switching looks should not discard their local work.
+        masks: [
+          ...current.present.masks.filter((mask) => mask.origin === "manual"),
+          ...(recipe.masks ?? []),
+        ],
+        recipe: recipe.id,
+      }),
+    );
+  }, []);
 
   const resetAll = useCallback(() => {
     setHistory((current) => pushDiscrete(current, neutralEdit()));
@@ -235,6 +238,11 @@ export default function App() {
         name: name.trim(),
         description: "",
         globals: edit.globals,
+        // Tonal and edge-relative masks belong to the look; hand-placed ones
+        // belong to this photograph.
+        masks: edit.masks
+          .filter((mask) => mask.geometry.kind === "full" || mask.geometry.kind === "linear")
+          .map((mask) => ({ ...mask, origin: "recipe" as const })),
         builtin: false,
       });
       setRecipes(await api.recipes());

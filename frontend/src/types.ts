@@ -59,7 +59,11 @@ export interface GlobalParams extends Adjustments {
   grain: number;
 }
 
-export type MaskKind = "radial" | "linear" | "brush";
+export type MaskKind = "radial" | "linear" | "brush" | "full";
+
+/** Recipe masks are defined in tonal or framing terms and survive being copied
+ *  between photos; hand-placed ones do not. */
+export type MaskOrigin = "manual" | "recipe";
 
 export interface RadialGeom {
   kind: "radial";
@@ -89,7 +93,12 @@ export interface BrushGeom {
   strokes: BrushStroke[];
 }
 
-export type Geometry = RadialGeom | LinearGeom | BrushGeom;
+/** Whole frame; shaped by a luminance range rather than by position. */
+export interface FullGeom {
+  kind: "full";
+}
+
+export type Geometry = RadialGeom | LinearGeom | BrushGeom | FullGeom;
 
 export interface LumaRange {
   low: number;
@@ -107,6 +116,7 @@ export interface Mask {
   invert: boolean;
   luma_range: LumaRange | null;
   enabled: boolean;
+  origin: MaskOrigin;
 }
 
 export interface Crop {
@@ -131,6 +141,7 @@ export interface Recipe {
   name: string;
   description: string;
   globals: GlobalParams;
+  masks: Mask[];
   builtin: boolean;
 }
 

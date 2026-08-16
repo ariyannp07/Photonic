@@ -298,8 +298,16 @@ def create_app(folder: Path, frontend_dist: Path | None = None) -> FastAPI:
                             )
                         }
                     )
-                # Masks stay with the frame they were drawn on.
-                target_edit = source_edit.model_copy(update={"globals": globals_, "masks": []})
+                # Recipe masks are tonal or edge-relative, so they mean the same
+                # thing in every frame and travel with the look. Hand-placed
+                # masks stay behind — a radial over a face here would land on a
+                # wall there.
+                target_edit = source_edit.model_copy(
+                    update={
+                        "globals": globals_,
+                        "masks": [m for m in source_edit.masks if m.origin == "recipe"],
+                    }
+                )
                 edits_store.save_edit(state.folder, target_id, target_edit)
                 applied.append(target_id)
             except (HTTPException, DecodeError, OSError) as exc:

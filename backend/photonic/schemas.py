@@ -153,7 +153,15 @@ class BrushGeom(Frozen):
     strokes: list[BrushStroke] = Field(default_factory=list, max_length=4000)
 
 
-Geometry = RadialGeom | LinearGeom | BrushGeom
+class FullGeom(Frozen):
+    """Covers the whole frame. Only useful combined with a luminance range —
+    together they express "the highlights" or "the shadows" as a mask, which is
+    what lets a recipe carry local adjustments that transfer between photos."""
+
+    kind: Literal["full"] = "full"
+
+
+Geometry = RadialGeom | LinearGeom | BrushGeom | FullGeom
 
 
 class LumaRange(Frozen):
@@ -175,6 +183,13 @@ class Mask(Frozen):
     invert: bool = False
     luma_range: LumaRange | None = None
     enabled: bool = True
+
+    # Whether this mask survives being copied to another photo. A mask that
+    # came from a recipe is defined in tonal or framing terms ("the
+    # highlights", "the top of the frame") and transfers meaningfully; one the
+    # user placed by hand is tied to where the subject happens to sit, and
+    # copying it would land the adjustment on a wall in the next shot.
+    origin: Literal["manual", "recipe"] = "manual"
 
 
 class Crop(Frozen):
@@ -205,11 +220,17 @@ class Edit(Frozen):
 
 
 class Recipe(Frozen):
-    """A named, reusable look. Stores whole-image parameters only — masks are
-    tied to a specific composition and do not transfer meaningfully."""
+    """A named, reusable look.
+
+    Carries local adjustments as well as whole-image ones. Recipe masks are
+    restricted to forms that mean the same thing in any photograph — a
+    luminance range, or a gradient from an edge of the frame — so applying a
+    look can shape *where* it lands, not just what the global sliders do.
+    """
 
     id: str
     name: str
     description: str = ""
     globals: GlobalParams
+    masks: list[Mask] = Field(default_factory=list, max_length=MAX_MASKS)
     builtin: bool = False
