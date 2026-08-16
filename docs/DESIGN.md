@@ -181,6 +181,30 @@ EXIF from the camera JPEG.
 Tiling is unconditional. A single 40MP RGBA16F texture is 321 MB, which is too
 tight alongside browser overhead on a 16 GB unified-memory machine.
 
+### Tiles must know where they are
+
+Anything positional — mask geometry, the vignette, grain — is defined against
+the whole frame in normalized coordinates. A tile renderer receives *tile-local*
+UVs, so without a correction each tile evaluates those effects as though it were
+the entire photograph, and the tile boundaries appear as bands across the export.
+
+The renderer therefore takes a `TilePlacement` (offset and scale in image UV)
+and derives an `imageUV` for all positional work, while the source texture is
+still sampled with local UVs. The preview passes the identity placement. The
+offset is the *halo's* top-left corner, not the tile core's.
+
+The same transform fixes a second latent bug: mask coordinates are quoted with
+y increasing downward (matching the on-screen handles), but GL UVs run upward,
+so gradient masks were being applied upside-down — a "sky" mask landed on the
+foreground.
+
+A seam check that only measures one-pixel discontinuities will not catch this.
+A gradient mask offset per tile produces a *uniform* shift across each tile,
+which is glaring to the eye but barely moves the derivative at the boundary. The
+regression guard in `exportTiled.test.ts` asserts continuity in image space
+instead: the last core pixel of one tile and the first of the next must map to
+adjacent image UVs.
+
 ### Known limitation
 
 The proxy uses half-size linear demosaic; export uses full AHD. Fine detail and

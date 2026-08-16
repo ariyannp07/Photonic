@@ -141,6 +141,15 @@ uniform vec4 uMaskA2[${MAX_MASKS}];
 // Set when rendering the mask-coverage overlay instead of the photo.
 uniform int uShowMask;
 
+// Where this render sits inside the whole photograph, in image UV with the
+// origin at the TOP-LEFT. The preview renders the whole frame (offset 0, scale
+// 1); an export renders one tile at a time and must still evaluate mask
+// geometry against the full image, or each tile applies the gradient as though
+// it were the entire picture and the seams show up as banding.
+uniform vec2 uTileOffset;
+uniform vec2 uTileScale;
+
+// Aspect of the whole image, not of this tile.
 uniform float uAspect;
 
 ${COMMON}
@@ -284,17 +293,23 @@ vec3 applyGrading(vec3 c) {
   weights[1] = wm;
   weights[2] = wh;
 
+  // How much colour the pixel already carries. Grading leans on near-neutral
+  // tones and eases off where the photograph already has its own colour —
+  // without this, a dusk sky's natural mauve-to-pink gradation gets stamped
+  // flat into a single graded hue, which reads as "everything turned up to
+  // maximum" and amplifies subtle gradation into visible banding.
+  float existing = rgb2hsv(clamp(c, 0.0, 1.0)).y;
+  float room = mix(1.0, 0.3, smoothstep(0.12, 0.5, existing));
+
   for (int i = 0; i < 3; i++) {
     vec3 z = zones[i];
     if (z.y <= 0.0 && z.z == 0.0) continue;
     vec3 tintColor = hsv2rgb(vec3(z.x / 360.0, 1.0, 1.0));
     // Chroma-only push: subtracting the tint's own luminance keeps grading a
-    // colour move rather than a brightness one. The 1.2 factor is deliberate —
-    // at the previous 0.5, a strength of 12 shifted pixels by 3/255, which is
-    // invisible, so every "look" collapsed into the same neutral rendering.
-    vec3 push = (tintColor - vec3(luma(tintColor))) * (z.y / 100.0) * 1.2;
+    // colour move rather than a brightness one.
+    vec3 push = (tintColor - vec3(luma(tintColor))) * (z.y / 100.0) * 0.75 * room;
     result += weights[i] * blend * push;
-    result += weights[i] * blend * (z.z / 100.0) * 0.3;
+    result += weights[i] * blend * (z.z / 100.0) * 0.25;
   }
   return result;
 }
@@ -362,8 +377,13 @@ float maskWeight(int i, vec2 uv, float refLuma) {
 }
 
 void main() {
-  vec2 sampleUV = uFlipSource ? vec2(vUV.x, 1.0 - vUV.y) : vUV;
-  vec3 src = texture(uSource, sampleUV).rgb;
+  // Local UV within whatever is being rendered, y measured from the top so it
+  // matches how the source rows are stored and how mask coordinates are quoted.
+  vec2 localUV = uFlipSource ? vec2(vUV.x, 1.0 - vUV.y) : vUV;
+  vec3 src = texture(uSource, localUV).rgb;
+
+  // Position in the whole photograph — what mask geometry is defined against.
+  vec2 imageUV = uTileOffset + localUV * uTileScale;
 
   // Reference luminance for luminance-range masks: the frame as the base
   // rendering shows it, so a range selection means the same thing the user sees
@@ -376,7 +396,7 @@ void main() {
 
   float coverage = 0.0;
   for (int i = 0; i < uMaskCount; i++) {
-    float w = maskWeight(i, vUV, refLuma);
+    float w = maskWeight(i, imageUV, refLuma);
     if (w <= 0.0) continue;
     a0 += w * uMaskA0[i];
     a1 += w * uMaskA1[i];
@@ -455,6 +475,11 @@ uniform float uGrain;
 uniform float uAspect;
 uniform float uGrainSeed;
 
+// As in the point pass: vignette and grain are positioned against the whole
+// photograph, so an export tile must know where it sits.
+uniform vec2 uTileOffset;
+uniform vec2 uTileScale;
+
 ${COMMON}
 
 void main() {
@@ -498,15 +523,17 @@ void main() {
     c += (c - tight) * (uSharpen / 100.0) * 1.1;
   }
 
+  vec2 imageUV = uTileOffset + vec2(vUV.x, 1.0 - vUV.y) * uTileScale;
+
   if (uVignette != 0.0) {
-    vec2 p = (vUV - 0.5) * vec2(uAspect, 1.0);
+    vec2 p = (imageUV - 0.5) * vec2(uAspect, 1.0);
     float d = length(p) / 0.72;
     float v = 1.0 - smoothstep(0.35, 1.15, d) * (uVignette / 100.0);
     c *= clamp(v, 0.0, 2.0);
   }
 
   if (uGrain > 0.0) {
-    float n = hash21(vUV * vec2(1920.0, 1080.0) + uGrainSeed) - 0.5;
+    float n = hash21(imageUV * vec2(1920.0, 1080.0) + uGrainSeed) - 0.5;
     // Grain reads as film only when it stays out of the extremes.
     float shape = 1.0 - abs(luma(c) - 0.45) * 1.4;
     c += n * (uGrain / 100.0) * 0.06 * max(shape, 0.0);

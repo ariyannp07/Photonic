@@ -13,11 +13,45 @@
  */
 
 import { api } from "../api";
-import { Renderer } from "./renderer";
+import { Renderer, type TilePlacement } from "./renderer";
 import type { Edit } from "../types";
 
 const REFERENCE_LONG_EDGE = 2400;
 export const EXPORT_QUALITY = 0.95;
+
+export interface TileBlock {
+  /** Full block dimensions, halo included. */
+  width: number;
+  height: number;
+  /** Where the tile's core starts inside the block. */
+  coreX: number;
+  coreY: number;
+}
+
+/**
+ * Where a tile's pixel block sits inside the whole photograph, in image UV.
+ *
+ * The block includes its halo, so the origin is the halo's top-left corner —
+ * `col * tileSize` is where the *core* begins, and the halo extends `coreX`
+ * pixels to the left of it. Getting this wrong makes every tile evaluate mask
+ * geometry as though it were the entire image, which shows up as bands along
+ * the tile boundaries of the exported file.
+ */
+export function tilePlacement(
+  col: number,
+  row: number,
+  tileSize: number,
+  block: TileBlock,
+  imageWidth: number,
+  imageHeight: number,
+): TilePlacement {
+  return {
+    offsetX: (col * tileSize - block.coreX) / imageWidth,
+    offsetY: (row * tileSize - block.coreY) / imageHeight,
+    scaleX: block.width / imageWidth,
+    scaleY: block.height / imageHeight,
+  };
+}
 
 export interface ExportProgress {
   tile: number;
@@ -74,7 +108,18 @@ export async function exportFullResolution(
 
         const tile = await api.fullresTile(imageId, col, row, edit.source);
         renderer.setSource(tile.pixels, tile.width, tile.height);
-        renderer.render(edit, { radiusScale, flipSource: true });
+
+        // Tell the shader where this block sits in the whole photograph. The
+        // block includes its halo, so the offset is the halo's top-left corner,
+        // not the tile's. Without this every tile evaluates mask geometry, the
+        // vignette and grain as though it were the entire image, and the tile
+        // boundaries appear as bands across the export.
+        renderer.render(edit, {
+          radiusScale,
+          flipSource: true,
+          imageAspect: info.width / info.height,
+          placement: tilePlacement(col, row, info.tileSize, tile, info.width, info.height),
+        });
 
         // The GL canvas holds the tile with its halo; copy across only the core.
         ctx.drawImage(

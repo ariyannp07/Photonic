@@ -47,13 +47,54 @@ def test_no_recipe_leans_on_exposure() -> None:
         )
 
 
-def test_every_look_actually_grades_colour() -> None:
+def hsl_strength(recipe) -> float:
+    return sum(abs(recipe.globals.hsl[band].sat) for band in HSL_BANDS)
+
+
+def test_every_look_has_a_colour_identity() -> None:
+    """Either split-toning or colour-mixer work. A look needs one of them —
+    without either, every recipe collapses into the same tone adjustment."""
     for recipe in filter(looks, BUILTIN_RECIPES):
-        strength = sum(zone.sat for zone in grade_zones(recipe))
-        assert strength >= 20.0, (
-            f"{recipe.name} has almost no colour grading (total strength {strength}); "
-            "without it the recipe is just a tone adjustment"
+        grading = sum(zone.sat for zone in grade_zones(recipe))
+        assert grading >= 15.0 or hsl_strength(recipe) >= 30.0, (
+            f"{recipe.name} has neither grading ({grading}) nor colour-mixer "
+            f"work ({hsl_strength(recipe)})"
         )
+
+
+def test_no_look_is_cranked_to_maximum() -> None:
+    """The opposite failure to haze, and the one a user actually notices first:
+    grading strong enough to stamp a scene's own colour flat, so a dusk sky's
+    mauve-to-pink gradation becomes one uniform orange."""
+    for recipe in BUILTIN_RECIPES:
+        for zone in grade_zones(recipe):
+            assert zone.sat <= 30.0, f"{recipe.name} grades a zone at {zone.sat}"
+
+        assert recipe.globals.vibrance <= 25.0, f"{recipe.name} vibrance {recipe.globals.vibrance}"
+        assert recipe.globals.saturation <= 15.0, (
+            f"{recipe.name} saturation {recipe.globals.saturation}"
+        )
+        assert recipe.globals.grade_blend <= 80.0, (
+            f"{recipe.name} blends grading at {recipe.globals.grade_blend}%"
+        )
+
+        for band in HSL_BANDS:
+            assert abs(recipe.globals.hsl[band].sat) <= 25.0, (
+                f"{recipe.name} pushes the {band} band to {recipe.globals.hsl[band].sat}"
+            )
+
+
+def test_saturation_levers_do_not_all_stack_at_once() -> None:
+    """Vibrance, global saturation, the colour mixer and grading each add
+    chroma. Individually reasonable settings can still sum to a garish frame."""
+    for recipe in BUILTIN_RECIPES:
+        total = (
+            max(recipe.globals.vibrance, 0)
+            + max(recipe.globals.saturation, 0)
+            + hsl_strength(recipe) * 0.5
+            + sum(zone.sat for zone in grade_zones(recipe)) * 0.4
+        )
+        assert total <= 90.0, f"{recipe.name} stacks chroma to {total:.0f}"
 
 
 def test_every_look_shapes_colour_bands() -> None:

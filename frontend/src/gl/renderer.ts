@@ -33,6 +33,25 @@ interface RenderTarget {
   height: number;
 }
 
+/**
+ * Where the pixels being rendered sit inside the whole photograph, in image UV
+ * with the origin at the top-left.
+ *
+ * The preview renders the entire frame, so this is the identity. An export
+ * renders one tile at a time, and anything positional — mask geometry, the
+ * vignette, grain — has to be evaluated against the full image rather than
+ * against the tile, or each tile gets its own copy of the effect and the
+ * boundaries show as bands.
+ */
+export interface TilePlacement {
+  offsetX: number;
+  offsetY: number;
+  scaleX: number;
+  scaleY: number;
+}
+
+export const WHOLE_IMAGE: TilePlacement = { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1 };
+
 function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type);
   if (!shader) throw new RendererError("could not create shader");
@@ -286,7 +305,13 @@ export class Renderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, LUT_SIZE, 1, 0, gl.RGBA, gl.FLOAT, rgba);
   }
 
-  private setPointUniforms(edit: Edit, aspect: number, showMask: boolean, flip: boolean): void {
+  private setPointUniforms(
+    edit: Edit,
+    aspect: number,
+    showMask: boolean,
+    flip: boolean,
+    placement: TilePlacement,
+  ): void {
     const gl = this.gl;
     const program = this.pointProgram;
     const g = edit.globals;
@@ -320,6 +345,8 @@ export class Renderer {
     gl.uniform1i(uniform("uShowMask"), showMask ? 1 : 0);
     gl.uniform1f(uniform("uAspect"), aspect);
     gl.uniform1i(uniform("uFlipSource"), flip ? 1 : 0);
+    gl.uniform2f(uniform("uTileOffset"), placement.offsetX, placement.offsetY);
+    gl.uniform2f(uniform("uTileScale"), placement.scaleX, placement.scaleY);
 
     if (active.length > 0) {
       const kinds = new Int32Array(MAX_MASKS);
@@ -403,7 +430,13 @@ export class Renderer {
    */
   render(
     edit: Edit,
-    options: { showMask?: boolean; radiusScale?: number; flipSource?: boolean } = {},
+    options: {
+      showMask?: boolean;
+      radiusScale?: number;
+      flipSource?: boolean;
+      placement?: TilePlacement;
+      imageAspect?: number;
+    } = {},
   ): void {
     const gl = this.gl;
     const width = this.sourceWidth;
@@ -412,7 +445,10 @@ export class Renderer {
 
     const showMask = options.showMask ?? false;
     const radiusScale = options.radiusScale ?? Math.max(width, height) / REFERENCE_LONG_EDGE;
-    const aspect = width / height;
+    const placement = options.placement ?? WHOLE_IMAGE;
+    // A tile is not the shape of the photograph, so circles stay circles only
+    // if the aspect comes from the whole image.
+    const aspect = options.imageAspect ?? width / height;
 
     this.ensureTargets(width, height);
     this.updateCurve(edit);
@@ -441,7 +477,7 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.brushTexture);
     gl.uniform1i(gl.getUniformLocation(this.pointProgram, "uBrushMasks"), 2);
 
-    this.setPointUniforms(edit, aspect, showMask, options.flipSource ?? true);
+    this.setPointUniforms(edit, aspect, showMask, options.flipSource ?? true, placement);
     this.drawQuad();
 
     // --- passes 2 and 3: separable blur at quarter resolution ---
@@ -485,6 +521,16 @@ export class Renderer {
     gl.uniform1f(gl.getUniformLocation(this.finishProgram, "uGrain"), showMask ? 0 : g.grain);
     gl.uniform1f(gl.getUniformLocation(this.finishProgram, "uAspect"), aspect);
     gl.uniform1f(gl.getUniformLocation(this.finishProgram, "uGrainSeed"), 0);
+    gl.uniform2f(
+      gl.getUniformLocation(this.finishProgram, "uTileOffset"),
+      placement.offsetX,
+      placement.offsetY,
+    );
+    gl.uniform2f(
+      gl.getUniformLocation(this.finishProgram, "uTileScale"),
+      placement.scaleX,
+      placement.scaleY,
+    );
 
     this.drawQuad();
   }
