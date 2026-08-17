@@ -92,21 +92,41 @@ class UnsafeDestination(Exception):
     """Raised when an export destination would escape the photo folder."""
 
 
+# One level of nesting, so a run can be filed by rating — "Exported/5 stars" —
+# without opening the door to an arbitrary path.
+MAX_DESTINATION_DEPTH = 2
+
+
 def export_dir(folder: Path, name: str | None = None) -> Path:
     """The export destination, created on demand.
 
-    `name` is a single directory name under the photo folder, not a path. It is
-    validated rather than merely joined so a crafted value cannot write outside
-    the folder the user opened.
+    `name` is at most two directory names under the photo folder. Each segment
+    is validated rather than merely joined, and the result is checked to be
+    inside the folder after resolution, so neither a crafted value nor a
+    symlink can write somewhere else.
     """
     # Blank (or whitespace-only) means "wherever exports normally go".
-    chosen = (name or "").strip() or EXPORT_DIRNAME
-    if not _SAFE_SUBFOLDER.match(chosen):
-        raise UnsafeDestination(f"invalid export folder name: {chosen!r}")
+    raw = (name or "").strip()
+    chosen = raw.rstrip("/") if raw else EXPORT_DIRNAME
 
-    path = folder / chosen
-    if path.resolve().parent != folder.resolve():
-        raise UnsafeDestination(f"export folder must sit directly inside {folder}")
+    # Empty segments are *not* discarded. Dropping them would turn "/absolute"
+    # into the relative folder "absolute" — quietly accepting a path that was
+    # asking to be refused.
+    segments = chosen.split("/")
+    if not chosen or len(segments) > MAX_DESTINATION_DEPTH or any(not s for s in segments):
+        raise UnsafeDestination(f"invalid export folder name: {chosen!r}")
+    for segment in segments:
+        # The pattern requires an alphanumeric first character, which is also
+        # what rules out "." and ".." without needing a special case.
+        if not _SAFE_SUBFOLDER.match(segment):
+            raise UnsafeDestination(f"invalid export folder name: {segment!r}")
+
+    root = folder.resolve()
+    path = folder.joinpath(*segments)
+    # Resolve the deepest existing ancestor: the leaf may not exist yet, and on
+    # macOS resolve() of a missing path still normalises the parts above it.
+    if root not in path.resolve().parents:
+        raise UnsafeDestination(f"export folder must sit inside {folder}")
 
     path.mkdir(parents=True, exist_ok=True)
     return path

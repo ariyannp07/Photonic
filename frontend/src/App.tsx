@@ -15,7 +15,7 @@ import {
   FILTERS,
   type FilmstripFilter,
 } from "./components/Filmstrip";
-import { ExportPanel, type BatchProgress } from "./components/ExportPanel";
+import { ExportPanel, ratingFolder, type BatchProgress } from "./components/ExportPanel";
 import { StarRating } from "./components/StarRating";
 import { MaskPanel } from "./components/MaskPanel";
 import { RecipeStrip } from "./components/RecipeStrip";
@@ -522,12 +522,13 @@ export default function App() {
   }, [currentId, edit, selection, images, filter]);
 
   const runExport = useCallback(
-    async (ids: string[], destination: string) => {
+    async (ids: string[], destination: string, groupByRating = false) => {
       if (ids.length === 0 || batch !== null) return;
 
       cancelBatchRef.current = false;
       setFailures([]);
       const collected: { id: string; error: string }[] = [];
+      const root = destination.trim() || "Exported";
 
       for (const [index, id] of ids.entries()) {
         if (cancelBatchRef.current) break;
@@ -537,8 +538,13 @@ export default function App() {
           // Use the in-memory edit for the open photo so an unsaved change is
           // never silently dropped from a batch.
           const target = id === currentId ? edit : await api.edit(id);
+          // The rating comes from the catalog rather than the edit: it
+          // describes the photograph, not how to render it.
+          const rating = images.find((image) => image.id === id)?.rating ?? 0;
+          const folder = groupByRating ? `${root}/${ratingFolder(rating)}` : root;
+
           await exportFullResolution(id, target, {
-            destination,
+            destination: folder,
             onProgress: (progress) =>
               setBatch({
                 done: index,
@@ -565,7 +571,7 @@ export default function App() {
         setError(null);
       }
     },
-    [batch, currentId, edit],
+    [batch, currentId, edit, images],
   );
 
   const rate = useCallback(
@@ -867,7 +873,7 @@ export default function App() {
             selection={selection}
             progress={batch}
             failures={failures}
-            onExport={(ids, destination) => void runExport(ids, destination)}
+            onExport={(ids, destination, group) => void runExport(ids, destination, group)}
             onCancel={() => {
               cancelBatchRef.current = true;
             }}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveScope, type ExportScope } from "./ExportPanel";
+import { ratingFolder, resolveScope, type ExportScope } from "./ExportPanel";
 import { applyFilter } from "./Filmstrip";
 import type { ImageSummary } from "../types";
 
@@ -98,5 +98,38 @@ describe("applyFilter", () => {
       const result = applyFilter(SHOOT, name);
       expect(result.every((item) => SHOOT.includes(item))).toBe(true);
     }
+  });
+});
+
+describe("ratingFolder", () => {
+  it("files each rating under a name that reads like a folder", () => {
+    expect(ratingFolder(5)).toBe("5 stars");
+    expect(ratingFolder(4)).toBe("4 stars");
+    expect(ratingFolder(1)).toBe("1 star");
+  });
+
+  it("gives the ones you never got to a home of their own", () => {
+    expect(ratingFolder(0)).toBe("Unrated");
+  });
+
+  it("sorts one through five before Unrated in a directory listing", () => {
+    const folders = [0, 5, 1, 3, 4, 2].map(ratingFolder).sort();
+
+    expect(folders).toEqual(["1 star", "2 stars", "3 stars", "4 stars", "5 stars", "Unrated"]);
+  });
+
+  it("never produces a name the backend would refuse", () => {
+    // Segments must start alphanumeric and avoid separators, or the export
+    // fails per photo — after the tiles have already been rendered.
+    const safe = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
+    for (const rating of [0, 1, 2, 3, 4, 5]) {
+      expect(ratingFolder(rating)).toMatch(safe);
+    }
+  });
+
+  it("clamps anything out of range rather than inventing a folder", () => {
+    expect(ratingFolder(9)).toBe("5 stars");
+    expect(ratingFolder(-2)).toBe("Unrated");
+    expect(ratingFolder(3.4)).toBe("3 stars");
   });
 });

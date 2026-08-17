@@ -31,8 +31,20 @@ interface ExportPanelProps {
   selection: Set<string>;
   progress: BatchProgress | null;
   failures: { id: string; error: string }[];
-  onExport: (ids: string[], destination: string) => void;
+  onExport: (ids: string[], destination: string, groupByRating: boolean) => void;
   onCancel: () => void;
+}
+
+/**
+ * Subfolder for a photo's rating.
+ *
+ * Named so a directory listing sorts the way you would file the shoot by hand:
+ * one star through five, then the ones you never got to.
+ */
+export function ratingFolder(rating: number): string {
+  const stars = Math.min(Math.max(Math.round(rating), 0), 5);
+  if (stars === 0) return "Unrated";
+  return `${stars} star${stars === 1 ? "" : "s"}`;
 }
 
 /** Which photos a scope resolves to, in filmstrip order. */
@@ -70,9 +82,22 @@ export function ExportPanel({
 }: ExportPanelProps) {
   const [scope, setScope] = useState<ExportScope>({ kind: "current" });
   const [destination, setDestination] = useState("Exported");
+  const [groupByRating, setGroupByRating] = useState(false);
 
   const ids = resolveScope(scope, images, currentId, selection);
   const running = progress !== null;
+
+  // What the run will actually produce, so the folder layout is visible before
+  // committing an hour to it.
+  const folders = groupByRating
+    ? [
+        ...new Set(
+          images
+            .filter((image) => ids.includes(image.id))
+            .map((image) => ratingFolder(image.rating)),
+        ),
+      ].sort()
+    : [];
 
   const options: { label: string; value: ExportScope }[] = [
     { label: "This photo", value: { kind: "current" } },
@@ -118,6 +143,21 @@ export function ExportPanel({
       </label>
       <p className="exporter__hint">Created inside your photo folder. Existing files are never overwritten.</p>
 
+      <label className="exporter__group">
+        <input
+          type="checkbox"
+          checked={groupByRating}
+          onChange={(event) => setGroupByRating(event.target.checked)}
+          disabled={running}
+        />
+        Separate by rating
+      </label>
+      {folders.length > 0 && (
+        <p className="exporter__hint">
+          {destination.trim() || "Exported"}/ → {folders.join(", ")}
+        </p>
+      )}
+
       {running ? (
         <>
           <div className="exporter__progress">
@@ -137,7 +177,7 @@ export function ExportPanel({
         <button
           type="button"
           className="primary exporter__go"
-          onClick={() => onExport(ids, destination)}
+          onClick={() => onExport(ids, destination, groupByRating)}
           disabled={ids.length === 0}
         >
           Export {ids.length} photo{ids.length === 1 ? "" : "s"}

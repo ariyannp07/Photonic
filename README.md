@@ -127,6 +127,15 @@ excluded from the star and Everything scopes, though an explicit selection still
 wins. Progress is per photo, and a frame that fails is collected and reported at
 the end rather than stopping the run.
 
+Tick **Separate by rating** and the run is filed as you go — `Exported/5 stars`,
+`Exported/4 stars`, down to `Exported/Unrated`. The panel lists the folders it
+is about to create before you commit an hour to it. The folder names sort in
+that order in Finder, and the destination may be one level deep at most;
+anything that would reach outside your photo folder is refused.
+
+JPEG at quality 0.95, which is where the curve flattens — past it the file grows
+faster than the picture improves.
+
 ### Keys
 
 | | |

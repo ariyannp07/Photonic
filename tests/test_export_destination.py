@@ -29,11 +29,51 @@ def test_named_destination_is_created(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["../escape", "../../etc", "/absolute", "nested/path", "..", ".", "with\0null", "~/elsewhere"],
+    [
+        "../escape",
+        "../../etc",
+        "/absolute",
+        "..",
+        ".",
+        "with\0null",
+        "~/elsewhere",
+        # Nesting is allowed one level deep, but not as a way out.
+        "Exported/../../etc",
+        "Exported/..",
+        "../Exported/5 stars",
+        # Three levels is past what filing by rating needs.
+        "a/b/c",
+        "Exported/5 stars/extra",
+        r"back\slash",
+    ],
 )
 def test_destinations_that_would_escape_are_refused(tmp_path: Path, name: str) -> None:
     with pytest.raises(UnsafeDestination):
         export_dir(tmp_path, name)
+
+
+def test_one_level_of_nesting_is_allowed_for_filing_by_rating(tmp_path: Path) -> None:
+    path = export_dir(tmp_path, "Exported/5 stars")
+
+    assert path.is_dir()
+    assert path.name == "5 stars"
+    assert path.parent == tmp_path / "Exported"
+
+
+def test_nested_destinations_stay_inside_the_photo_folder(tmp_path: Path) -> None:
+    path = export_dir(tmp_path, "Exported/Unrated")
+
+    assert tmp_path.resolve() in path.resolve().parents
+
+
+def test_a_symlinked_subfolder_cannot_be_used_to_escape(tmp_path: Path) -> None:
+    outside = tmp_path.parent / "outside_the_folder"
+    outside.mkdir(exist_ok=True)
+    (tmp_path / "Exported").mkdir()
+    (tmp_path / "Exported" / "away").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(UnsafeDestination):
+        export_dir(tmp_path, "Exported/away")
 
 
 @pytest.mark.parametrize("name", ["", "   ", None])
@@ -82,3 +122,16 @@ def test_blank_destination_falls_back_to_the_default(client: TestClient, photo_f
     )
 
     assert Path(response.json()["path"]).parent == photo_folder / "Exported"
+
+
+@pytest.mark.parametrize("name", ["/absolute", "/", "//", "a//b", "/Exported/5 stars"])
+def test_an_absolute_path_is_refused_not_reinterpreted(tmp_path: Path, name: str) -> None:
+    # Discarding empty segments would turn "/absolute" into the relative folder
+    # "absolute" — quietly accepting a path that was asking to be refused.
+    with pytest.raises(UnsafeDestination):
+        export_dir(tmp_path, name)
+
+
+def test_a_trailing_slash_is_a_typo_not_an_error(tmp_path: Path) -> None:
+    assert export_dir(tmp_path, "Exported/").name == "Exported"
+    assert export_dir(tmp_path, "Exported/5 stars/").name == "5 stars"
