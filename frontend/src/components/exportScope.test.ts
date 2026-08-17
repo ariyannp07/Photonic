@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ratingFolder, resolveScope, type ExportScope } from "./ExportPanel";
+import { orderByRating, ratingFolder, resolveScope, type ExportScope } from "./ExportPanel";
 import { applyFilter } from "./Filmstrip";
 import type { ImageSummary } from "../types";
 
@@ -131,5 +131,53 @@ describe("ratingFolder", () => {
     expect(ratingFolder(9)).toBe("5 stars");
     expect(ratingFolder(-2)).toBe("Unrated");
     expect(ratingFolder(3.4)).toBe("3 stars");
+  });
+});
+
+describe("orderByRating", () => {
+  const shoot: ImageSummary[] = [
+    photo({ id: "a", rating: 5 }),
+    photo({ id: "b", rating: 0 }),
+    photo({ id: "c", rating: 4 }),
+    photo({ id: "d", rating: 5 }),
+    photo({ id: "e", rating: 1 }),
+  ];
+
+  it("finishes the best group first, so it can be uploaded while the rest runs", () => {
+    expect(orderByRating(shoot.map((i) => i.id), shoot)).toEqual(["a", "d", "c", "e", "b"]);
+  });
+
+  it("keeps filmstrip order inside a group", () => {
+    const fives = orderByRating(["d", "a"], [photo({ id: "d", rating: 5 }), photo({ id: "a", rating: 5 })]);
+    expect(fives).toEqual(["d", "a"]);
+  });
+
+  it("groups are contiguous — a rating is never revisited", () => {
+    const ordered = orderByRating(shoot.map((i) => i.id), shoot);
+    const ratings = ordered.map((id) => shoot.find((i) => i.id === id)!.rating);
+    const seen = new Set<number>();
+
+    for (let i = 0; i < ratings.length; i++) {
+      if (i > 0 && ratings[i] !== ratings[i - 1]) {
+        // Coming back to a rating already left behind would mean a folder
+        // looks complete and then grows again after you started uploading it.
+        expect(seen.has(ratings[i]!)).toBe(false);
+      }
+      seen.add(ratings[i]!);
+    }
+  });
+
+  it("exports exactly the same photos, just in a different order", () => {
+    const ids = shoot.map((i) => i.id);
+    expect([...orderByRating(ids, shoot)].sort()).toEqual([...ids].sort());
+  });
+
+  it("puts the unrated last rather than dropping them", () => {
+    const ordered = orderByRating(shoot.map((i) => i.id), shoot);
+    expect(ordered[ordered.length - 1]).toBe("b");
+  });
+
+  it("survives an id with no matching photo", () => {
+    expect(orderByRating(["ghost", "a"], shoot)).toEqual(["a", "ghost"]);
   });
 });
