@@ -6,3 +6,7 @@ dist/
 .pytest_cache/
 .DS_Store
 .last-folder
+
+# Build artefacts that were tracked by mistake
+*.egg-info/
+*.tsbuildinfo

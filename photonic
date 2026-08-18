@@ -2,8 +2,9 @@
 #
 # Photonic — start the editor.
 #
-#   ./photonic                     edit the folder from last time
-#   ./photonic ~/Pictures/Rome     edit a different folder
+#   ./setup.sh                     one-time setup
+#   ./photonic ~/Pictures/Rome     edit a folder of photos
+#   ./photonic                     reopen the folder from last time
 #
 # Serves the built interface and the API from a single process on one port.
 # That is not just convenience: running the interface through a separate dev
@@ -38,7 +39,10 @@ FOLDER="$(cd "$FOLDER" && pwd)"
 printf '%s' "$FOLDER" > "$STATE"
 
 if [[ ! -x "$HERE/.venv/bin/python" ]]; then
-  echo "Missing $HERE/.venv — see the README for setup." >&2
+  echo "Photonic is not set up yet. Run this first:" >&2
+  echo >&2
+  echo "    ./setup.sh" >&2
+  echo >&2
   exit 1
 fi
 

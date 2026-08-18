@@ -3,6 +3,19 @@ name = "photonic"
 version = "0.1.0"
 description = "Local non-destructive RAW editor with a real-time GPU preview"
 requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic>=2.9",
+    "python-multipart>=0.0.9",   # FastAPI needs this to accept uploaded files
+    "numpy>=2.0",
+    "pillow>=11.0",
+    "rawpy>=0.24",               # LibRaw bindings: the RAW decoder
+    "piexif>=1.1.3",             # copies camera EXIF onto exported JPEGs
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
 
 [build-system]
 requires = ["setuptools>=68"]

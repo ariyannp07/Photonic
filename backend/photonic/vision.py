@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
 import tempfile
@@ -51,7 +52,11 @@ CLAUDE_BINARY = "claude"
 # Opus reads a photograph and picks values noticeably better than smaller
 # models, and chat runs one interactive call at a time rather than in a fleet,
 # so the per-call cost is not the constraint here.
-DEFAULT_MODEL = "opus"
+#
+# Overridable because that reasoning is about *this* author's budget, not
+# everyone's: someone paying per token against the API may well prefer a
+# cheaper model to no chat at all.
+DEFAULT_MODEL = os.environ.get("PHOTONIC_VISION_MODEL", "").strip() or "opus"
 DEFAULT_TIMEOUT_SECONDS = 180
 MAX_EXPLANATION_CHARS = 400
 # Enough to set up a face and a sky in one go, or refine two existing masks,
