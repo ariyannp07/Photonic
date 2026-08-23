@@ -16,6 +16,16 @@ import {
   type FilmstripFilter,
 } from "./components/Filmstrip";
 import { ExportPanel, ratingFolder, type BatchProgress } from "./components/ExportPanel";
+import {
+  initialAutoExport,
+  markDone,
+  markFailed,
+  markStale,
+  mayStart,
+  nextExport,
+  pendingExports,
+  type AutoExportState,
+} from "./state/autoExport";
 import { StarRating } from "./components/StarRating";
 import { MaskPanel } from "./components/MaskPanel";
 import { RecipeStrip } from "./components/RecipeStrip";
@@ -93,6 +103,16 @@ export default function App() {
   const cancelBatchRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Continuous export: photos are rendered as they are marked, not at the end.
+  const [autoExport, setAutoExport] = useState(false);
+  const [autoDestination, setAutoDestination] = useState("Exported");
+  const [autoState, setAutoState] = useState<AutoExportState>(() => initialAutoExport());
+  // When the sliders last moved. An export only starts once this has gone
+  // quiet, so the work you are doing always wins over the work happening for
+  // you. A ref rather than state: it changes on every frame of a drag.
+  const lastEditRef = useRef(0);
+  const autoBusyRef = useRef(false);
+
   const edit = history.present;
   const currentImage = useMemo(
     () => images.find((image) => image.id === currentId) ?? null,
@@ -110,6 +130,7 @@ export default function App() {
           api.recipes(),
         ]);
         setConfig(loadedConfig);
+        if (loadedConfig.autoExport) setAutoExport(true);
         setImages(loadedImages);
         setRecipes(loadedRecipes);
         if (loadedImages.length > 0) setCurrentId(loadedImages[0]!.id);
@@ -363,6 +384,36 @@ export default function App() {
     };
   }, [edit, currentId, proxy]);
 
+  /**
+   * Write any pending edit for the open photo immediately.
+   *
+   * Adjustments are saved on a 700ms debounce, which is right while you are
+   * dragging a slider and wrong the moment you decide the photo is finished.
+   * The check mark is that decision, and the exporter — which may be a
+   * different window entirely — renders from the *saved* sidecar. Without this
+   * flush, marking a photo a moment after your last tweak can export the
+   * version from before it.
+   */
+  const flushEdit = useCallback(async () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const owner = editOwnerRef.current;
+    if (!owner || owner !== currentId) return;
+
+    try {
+      await api.saveEdit(owner, edit);
+      setImages((current) =>
+        current.map((image) =>
+          image.id === owner ? { ...image, edited: isEdited(edit) } : image,
+        ),
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "could not save your edit");
+    }
+  }, [currentId, edit]);
+
   // ------------------------------------------------------- chat suggestions
 
   // Measured once per photo; the reading below then tracks the exposure slider,
@@ -574,9 +625,144 @@ export default function App() {
     [batch, currentId, edit, images],
   );
 
+  // ------------------------------------------------------- continuous export
+
+  /**
+   * Every change to the open photo pushes the exporter back a beat, and marks
+   * that photo's file stale if it has already been sent.
+   *
+   * `past.length` is what separates editing from loading: opening a photo
+   * installs its stored edit with an empty history, so only a change *you*
+   * made counts.
+   */
+  useEffect(() => {
+    if (history.past.length === 0) return;
+    lastEditRef.current = Date.now();
+    const owner = editOwnerRef.current;
+    if (owner) setAutoState((current) => markStale(current, owner));
+  }, [edit, history.past.length]);
+
+  /** Learn what is already on disk, so switching this on does not re-render a
+   *  shoot that was exported yesterday. */
+  useEffect(() => {
+    if (!autoExport) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const existing = await api.listExports(autoDestination.trim() || "Exported");
+        if (!cancelled) {
+          setAutoState((current) => ({
+            ...current,
+            done: new Set([...current.done, ...Object.keys(existing)]),
+          }));
+        }
+      } catch {
+        // Not fatal: worst case a photo is written a second time, and the
+        // exporter overwrites by name so that costs time, never duplicates.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [autoExport, autoDestination]);
+
+  /**
+   * Re-read the catalogue while exporting, so marks made elsewhere are seen.
+   *
+   * The point of running the exporter on its own port is that the heavy
+   * rendering happens somewhere other than the window you are rating in. That
+   * only works if this instance notices the checks you tick over there, and a
+   * page that loaded its list once at startup never would.
+   */
+  useEffect(() => {
+    if (!autoExport) return;
+
+    const poll = window.setInterval(() => {
+      void api
+        .images()
+        .then((latest) => {
+          setImages((current) => {
+            // Keep whatever this window has open: a rating typed here has
+            // already been applied locally and may not have reached the
+            // server yet, and taking the server's word for it would make the
+            // stars flicker back under your hands.
+            const open = current.find((image) => image.id === editOwnerRef.current);
+            return open
+              ? latest.map((image) => (image.id === open.id ? open : image))
+              : latest;
+          });
+        })
+        .catch(() => {
+          // A missed poll is harmless; the next one is five seconds away.
+        });
+    }, 5000);
+
+    return () => window.clearInterval(poll);
+  }, [autoExport]);
+
+  /**
+   * The exporter itself: one photo at a time, only while you are not editing.
+   *
+   * Polls rather than reacting, because the thing it waits for is the *absence*
+   * of activity, which no event announces.
+   */
+  useEffect(() => {
+    if (!autoExport) return;
+
+    const timer = window.setInterval(() => {
+      if (autoBusyRef.current) return;
+      if (
+        !mayStart({
+          enabled: autoExport,
+          msSinceEdit: Date.now() - lastEditRef.current,
+          batchRunning: batch !== null,
+          loadingImage,
+          active: autoState.active,
+        })
+      ) {
+        return;
+      }
+
+      const id = nextExport(images, autoState);
+      if (!id) return;
+
+      autoBusyRef.current = true;
+      setAutoState((current) => ({ ...current, active: id }));
+
+      void (async () => {
+        try {
+          // The open photo's in-memory edit may be newer than the saved one.
+          const target = id === currentId ? edit : await api.edit(id);
+          const rating = images.find((image) => image.id === id)?.rating ?? 0;
+          const root = autoDestination.trim() || "Exported";
+
+          await exportFullResolution(id, target, {
+            destination: `${root}/${ratingFolder(rating)}`,
+            // Overwrite by name. A photo revised after being marked replaces
+            // its own file instead of leaving -1, -2, -3 behind it.
+            overwrite: true,
+          });
+          setAutoState((current) => markDone(current, id));
+        } catch (cause) {
+          setAutoState((current) =>
+            markFailed(current, id, cause instanceof Error ? cause.message : "export failed"),
+          );
+        } finally {
+          autoBusyRef.current = false;
+        }
+      })();
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [autoExport, autoDestination, autoState, images, batch, loadingImage, currentId, edit]);
+
   const rate = useCallback(
     async (change: { rating?: number; flag?: PhotoFlag }) => {
       if (!currentId) return;
+      // Commit the adjustments before the verdict. Rating a photo is a
+      // statement about it as it stands now, and anything reading the sidecar
+      // afterwards — the exporter above all — must see that version.
+      await flushEdit();
       // Update locally first: rating a run of photos should feel immediate.
       setImages((current) =>
         current.map((image) =>
@@ -592,7 +778,7 @@ export default function App() {
         setError(cause instanceof Error ? cause.message : "could not save the rating");
       }
     },
-    [currentId],
+    [currentId, flushEdit],
   );
 
   const step = useCallback(
@@ -874,6 +1060,16 @@ export default function App() {
             progress={batch}
             failures={failures}
             onExport={(ids, destination, group) => void runExport(ids, destination, group)}
+            auto={{
+              enabled: autoExport,
+              destination: autoDestination,
+              pending: pendingExports(images, autoState).length,
+              done: autoState.done.size,
+              active: autoState.active,
+              failures: autoState.failures,
+              onToggle: setAutoExport,
+              onDestinationChange: setAutoDestination,
+            }}
             onCancel={() => {
               cancelBatchRef.current = true;
             }}

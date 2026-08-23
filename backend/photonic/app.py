@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
 import tempfile
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, Field, ValidationError
 
 from . import edits_store, export_writer, recipes, vision
-from .catalog import ImageEntry, UnsafeDestination
+from .catalog import ImageEntry, UnsafeDestination, export_dir
 from .image_cache import cached_thumbnail, clear_disk_cache, disk_cache_size, file_key
 from .raw_decode import DecodeError, extract_thumbnail, source_dimensions
 from .schemas import MAX_RATING, Edit, PhotoFlag, Recipe, Sidecar
@@ -114,8 +115,17 @@ def create_app(
     folder: Path,
     frontend_dist: Path | None = None,
     warm_on_start: bool = True,
+    export_root: Path | None = None,
+    auto_export: bool = False,
 ) -> FastAPI:
     state = AppState(folder)
+    # Where finished JPEGs are written. Defaults to the photo folder; a
+    # different root is set by whoever launches the server, never by the
+    # browser, so the destination arriving over HTTP is still confined — it is
+    # just confined to a place the operator chose. That is what lets exports
+    # sit beside a folder of originals instead of inside it.
+    exports_root = (export_root or folder).expanduser().resolve()
+    exports_root.mkdir(parents=True, exist_ok=True)
     app = FastAPI(title="Photonic", version="0.1.0")
 
     warmer = build_warmer(folder, state)
@@ -145,6 +155,11 @@ def create_app(
             "count": len(state.entries),
             "tileSize": TILE_SIZE,
             "tileHalo": TILE_HALO,
+            # Whether the page should start with continuous export switched on.
+            # A launch-time choice rather than a browser one, so a session set
+            # up to export as it goes does so from the first photo.
+            "autoExport": auto_export,
+            "exportRoot": str(exports_root),
         }
 
     @app.get("/api/images", response_model=list[ImageSummary])
@@ -538,7 +553,7 @@ def create_app(
 
         try:
             path = export_writer.write_export(
-                state.folder,
+                exports_root,
                 image_id,
                 payload,
                 entry.jpeg_path,
@@ -551,6 +566,28 @@ def create_app(
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
         return {"path": str(path), "bytes": len(payload)}
+
+    @app.get("/api/exports")
+    def list_exports(destination: str = Query("")) -> dict:
+        """Image ids that already have a file under `destination`.
+
+        Recursive, because a run filed by rating puts them in subfolders. Used
+        by the continuous exporter to pick up where it left off rather than
+        re-rendering a whole shoot after a page reload.
+        """
+        try:
+            directory = export_dir(exports_root, destination or None)
+        except UnsafeDestination as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        ids: dict[str, float] = {}
+        for path in directory.rglob("*.jpg"):
+            if path.is_file():
+                # A later duplicate ("DSCF0001-1.jpg") still means the original
+                # was exported, so the stem is trimmed back to the image id.
+                stem = re.sub(r"-\d+$", "", path.stem)
+                ids[stem] = max(ids.get(stem, 0.0), path.stat().st_mtime)
+        return {"exported": ids}
 
     # ---------------------------------------------------------------- frontend
 

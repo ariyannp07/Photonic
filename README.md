@@ -227,6 +227,39 @@ leave it. Tick
 `4 stars`, … `Unrated`, best first, so the folder you care about is finished and
 uploadable while the rest is still rendering.
 
+### Exporting as you go
+
+Rating a shoot and exporting it are the same pass of work, but the export is
+the slow half. Tick **Export as I go** and every photo you mark with `P` is
+rendered in the background, filed by rating, while you carry on editing. One at
+a time, and only once you have stopped touching the sliders for a moment, so
+the work you are doing always wins over the work happening for you.
+
+The check is a commit point: your adjustments are written to disk before the
+mark is recorded, so what gets exported is the version on screen. Revise a
+photo after marking it and its file is replaced — never joined by
+`DSCF0001-1.jpg`.
+
+For a big shoot, run the exporter in a **second window on its own port** so the
+rendering is nowhere near the window you are rating in. Both point at the same
+folder; the exporter notices your marks within a few seconds.
+
+```bash
+# window 1 — editing
+./photonic ~/Pictures/Trip/Originals
+
+# window 2 — exporting, filed beside Originals rather than inside it
+.venv/bin/python -m photonic \
+  --folder ~/Pictures/Trip/Originals \
+  --export-root ~/Pictures/Trip \
+  --auto-export --port 8766
+```
+
+`--export-root` is what lets finished JPEGs sit in `Trip/Exported/5 stars`
+next to `Trip/Originals`, instead of nested inside the folder of RAWs. The
+destination typed in the browser is still confined to that root; what changed
+is that whoever launches the server chooses where the root is.
+
 ### Keys
 
 | | |

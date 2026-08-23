@@ -45,9 +45,8 @@ FULL_CACHE_SIZE = 1
 
 # Bumped when the decode settings or proxy size change, so stale cache files are
 # ignored rather than silently rendering with yesterday's pipeline.
-# Bumped when the decode changes, so cached proxies from an older, worse
-# decode are ignored rather than silently served forever. v2: the proxy is
-# demosaiced at full size and downscaled, instead of half-size demosaiced.
+# v2: the proxy is demosaiced at full size and downscaled, rather than
+# demosaiced at half size, which on an X-Trans sensor looked soft and grainy.
 PROXY_CACHE_VERSION = 2
 
 

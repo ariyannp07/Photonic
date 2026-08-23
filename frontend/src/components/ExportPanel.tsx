@@ -33,6 +33,22 @@ interface ExportPanelProps {
   failures: { id: string; error: string }[];
   onExport: (ids: string[], destination: string, groupByRating: boolean) => void;
   onCancel: () => void;
+  auto: AutoExportView;
+}
+
+/** Everything the panel shows about the continuous exporter. */
+export interface AutoExportView {
+  enabled: boolean;
+  destination: string;
+  /** Marked good and waiting. */
+  pending: number;
+  /** Written so far. */
+  done: number;
+  /** Rendering right now, if any. */
+  active: string | null;
+  failures: { id: string; error: string }[];
+  onToggle: (enabled: boolean) => void;
+  onDestinationChange: (destination: string) => void;
 }
 
 /**
@@ -97,6 +113,7 @@ export function ExportPanel({
   failures,
   onExport,
   onCancel,
+  auto,
 }: ExportPanelProps) {
   const [scope, setScope] = useState<ExportScope>({ kind: "current" });
   const [destination, setDestination] = useState("Exported");
@@ -130,6 +147,56 @@ export function ExportPanel({
   return (
     <div className="panel exporter">
       <div className="exporter__head">Export</div>
+
+      <label className="exporter__group">
+        <input
+          type="checkbox"
+          checked={auto.enabled}
+          onChange={(event) => auto.onToggle(event.target.checked)}
+        />
+        Export as I go
+      </label>
+      <p className="exporter__hint">
+        Every photo you mark with <strong>✓</strong> ({"P"}) is written in the
+        background, filed by rating, while you carry on editing.
+      </p>
+
+      {auto.enabled && (
+        <>
+          <label className="exporter__dest">
+            Folder
+            <input
+              type="text"
+              value={auto.destination}
+              onChange={(event) => auto.onDestinationChange(event.target.value)}
+              placeholder="Exported"
+              spellCheck={false}
+            />
+          </label>
+          <p className="exporter__status">
+            {auto.active
+              ? `Writing ${auto.active}…`
+              : auto.pending > 0
+                ? `${auto.pending} waiting`
+                : "Nothing waiting"}
+            {auto.done > 0 && ` · ${auto.done} done`}
+          </p>
+          {auto.failures.length > 0 && (
+            <div className="exporter__failures">
+              <strong>{auto.failures.length} could not be written</strong>
+              <ul>
+                {auto.failures.slice(0, 3).map((failure) => (
+                  <li key={failure.id}>
+                    {failure.id}: {failure.error}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+
+      <div className="exporter__rule" />
 
       <div className="exporter__scopes">
         {options.map((option) => (

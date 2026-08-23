@@ -22,7 +22,7 @@ const LUMA_B = 0.0722;
 const BASELINE_GAIN = 3.5;
 
 /** Enough samples for stable percentiles, few enough to be unnoticeable. */
-const MAX_SAMPLES = 20000;
+export const MAX_SAMPLES = 20000;
 
 /** Below this a pixel is too near black for its hue to mean anything. */
 const CHROMA_FLOOR = 1e-3;
@@ -66,6 +66,9 @@ export interface LumaPercentiles {
 export interface ToneStats {
   /** Scene luminance, still linear — exposure has not been applied yet. */
   linearLuma: LumaPercentiles;
+  /** How many pixels were actually examined. Capped at MAX_SAMPLES however
+   *  large the photo is, which is the property that keeps this cheap. */
+  samples: number;
   /** Mean chroma as a fraction of the brightest channel, 0–1. */
   saturation: number;
   /** Red against blue: 1 is fully warm, −1 fully cold, 0 neutral. */
@@ -116,6 +119,7 @@ export function analyseTone(proxy: ProxyImage): ToneStats {
   lumas.sort((a, b) => a - b);
 
   return {
+    samples: lumas.length,
     linearLuma: {
       p01: percentile(lumas, 0.01),
       p10: percentile(lumas, 0.1),

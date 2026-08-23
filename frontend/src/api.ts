@@ -31,6 +31,10 @@ export interface AppConfig {
   count: number;
   tileSize: number;
   tileHalo: number;
+  /** Continuous export was requested at launch (--auto-export). */
+  autoExport?: boolean;
+  /** Where finished JPEGs are written, for display. */
+  exportRoot?: string;
 }
 
 export const api = {
@@ -228,6 +232,17 @@ export const api = {
       coreW: header("X-Core-W"),
       coreH: header("X-Core-H"),
     };
+  },
+
+  /** Image ids that already have a file under `destination`, with mtimes.
+   *  Lets the continuous exporter resume instead of re-rendering a shoot. */
+  listExports: async (destination = ""): Promise<Record<string, number>> => {
+    const response = await fetch(
+      `/api/exports?destination=${encodeURIComponent(destination)}`,
+    );
+    if (!response.ok) throw await failure(response, "could not list existing exports");
+    const body = (await response.json()) as { exported: Record<string, number> };
+    return body.exported ?? {};
   },
 
   export: async (

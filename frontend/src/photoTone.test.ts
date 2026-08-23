@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyseTone, halfToFloat, readTone } from "./photoTone";
+import { analyseTone, halfToFloat, MAX_SAMPLES, readTone } from "./photoTone";
 import type { ProxyImage } from "./types";
 
 /** Standard float32 to float16 conversion, used only to build fixtures. */
@@ -100,11 +100,23 @@ describe("analyseTone", () => {
   });
 
   it("subsamples rather than walking every pixel of a 2400px proxy", () => {
-    const large = flatImage(0.2, 0.2, 0.2, 1600);
+    // Asserted by counting samples rather than by timing. A wall-clock
+    // threshold looks equivalent and is not: this suite runs while the app may
+    // be decoding a thousand RAWs on the same machine, and the test failed on
+    // a busy laptop while the code was perfectly correct.
+    const large = analyseTone(flatImage(0.2, 0.2, 0.2, 200));
+    const small = analyseTone(flatImage(0.2, 0.2, 0.2, 40));
 
-    const started = performance.now();
-    analyseTone(large);
-    expect(performance.now() - started).toBeLessThan(100);
+    expect(large.samples).toBeLessThanOrEqual(MAX_SAMPLES);
+    expect(small.samples).toBe(40 * 40);
+  });
+
+  it("costs no more on a huge photo than on a merely large one", () => {
+    // Four times the pixels, the same amount of work.
+    const big = analyseTone(flatImage(0.2, 0.2, 0.2, 200));
+    const bigger = analyseTone(flatImage(0.2, 0.2, 0.2, 400));
+
+    expect(bigger.samples).toBeLessThanOrEqual(big.samples * 1.05 + 1);
   });
 });
 
