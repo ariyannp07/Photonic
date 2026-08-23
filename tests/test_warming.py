@@ -1,8 +1,9 @@
 """Disk caching and background warming — what makes a folder quick to browse.
 
-A cold RAW decode is ~1.7 s. Prefetching neighbours only helps stepping forward
-through a shoot; clicking around the filmstrip, which is how culling actually
-works, hit a cold decode every time. These cover the two mechanisms that fix it:
+A cold RAW decode is ~2.4 s on the target machine. Prefetching neighbours helps
+when stepping forward through a shoot; clicking around the filmstrip, which is
+how culling actually works, hit a cold decode every time. These cover the two
+mechanisms that fix it:
 a decode is written to disk so it is paid once ever, and the rest of the folder
 is warmed in the background with what is on screen jumping the queue.
 """

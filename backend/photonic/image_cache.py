@@ -1,14 +1,15 @@
 """Caches for decoded pixel data.
 
-Decoding a 40MP X-Trans frame to an editing proxy costs ~1.7 s and that is close
-to the floor — so the goal is to pay it once per photo, ever.
+Decoding a 40 MP X-Trans frame to an editing proxy costs ~2.4 s on the target
+machine, so the goal is to pay it once per photo, ever.
 
 Three tiers:
 
   * **Memory LRU** — instant, bounded by RAM.
   * **Disk** — ~30 MB per proxy, read back in ~40 ms. Survives restarts, so a
     folder worked on yesterday opens instantly today.
-  * **Decode** — the 1.7 s path, taken only the first time a photo is seen.
+  * **Decode** — the ~2.4 s target-machine path, taken only the first time a
+    photo is seen.
 
 The disk tier is what makes browsing a shoot feel immediate regardless of the
 order photos are clicked in. It costs real disk (~3.4 GB for 111 frames), which

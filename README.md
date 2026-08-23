@@ -1,12 +1,20 @@
 # Photonic
 
-A RAW photo editor that runs on your own machine. darktable's editing model
-underneath — your RAW is never modified, edits live in sidecar files, revert any
-time — with plain-language sliders, one-click looks previewed on your actual
-photo, and a chat box that moves the sliders for you.
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=111)
+![WebGL 2](https://img.shields.io/badge/renderer-WebGL%202-990000?logo=webgl&logoColor=white)
 
-Nothing is uploaded. No account, no cloud, no subscription required to edit.
-Your photos never leave the computer they are on.
+Photonic is a local-first, non-destructive RAW photo editor built with React,
+WebGL2, FastAPI and LibRaw. It combines plain-language controls, reusable looks,
+local masks, culling and full-resolution export in a browser interface served
+from your own machine. Original photos are never modified; Photonic keeps its
+edit state in separate XMP sidecars.
+
+The complete manual editing workflow is local and needs no account or
+subscription. The optional chat assistant is the one runtime exception: when
+used, it sends the current preview, request, edit parameters and notes through
+your authenticated Claude Code CLI. See [Chat and privacy](#chat-and-privacy-optional).
 
 ```
 ./setup.sh                          # once
@@ -15,16 +23,26 @@ Your photos never leave the computer they are on.
 
 ---
 
+## Why it exists
+
+RAW editors are powerful, but the path from importing a shoot to a consistent,
+finished set often spans several disconnected tools. Photonic explores a
+smaller workflow: fast GPU feedback, edits that remain inspectable as slider
+values, reusable looks that adapt exposure per frame, and an assistant that
+proposes reversible changes instead of hiding the edit behind a generated
+result.
+
 ## What it does
 
-- **Real-time editing.** Every slider redraws the whole photo on your GPU in a
-  couple of milliseconds. No waiting, no preview lag.
+- **Real-time editing.** The WebGL2 pipeline redraws the full preview on every
+  slider change; the target M2 development machine measures about 2 ms per
+  render.
 - **Looks, previewed on your photo.** The thumbnails at the top right are
   *your* picture under each look, next to your camera's own JPEG for reference.
 - **Local adjustments.** Brighten a face without flattening the room behind it.
   Trace an outline around anything and adjust only that.
-- **Chat.** Describe what you want — "warm the lamps only, don't let them blow
-  out" — and it moves the sliders, showing you exactly what changed.
+- **Optional chat.** Describe what you want — "warm the lamps only, don't let
+  them blow out" — and it proposes visible, undoable slider and mask changes.
 - **Crop that uses the sensor.** On a 40MP frame you can take a third of the
   width and still export 4.6MP of real detail. Nothing is upscaled.
 - **Rate as you go**, then export the keepers in one unattended run, filed into
@@ -34,11 +52,11 @@ Your photos never leave the computer they are on.
 
 | | |
 |---|---|
-| **macOS or Linux** | Windows works under WSL2; untested otherwise |
+| **Operating system** | macOS is the tested target. The Bash launcher and Python/Node stack should also run on Linux or WSL2, but those paths are not yet verified. |
 | **Python 3.11+** | [python.org/downloads](https://www.python.org/downloads/) |
 | **Node.js 20+** | [nodejs.org](https://nodejs.org) — used once, to build the interface |
 | **A browser** | Chrome, Safari, Firefox or Edge, updated in the last couple of years (it needs WebGL2) |
-| **Claude Code CLI** | *Optional* — only the chat box needs it. See [Chat](#chat-optional). |
+| **Claude Code CLI** | *Optional* — only the chat box needs it. See [Chat and privacy](#chat-and-privacy-optional). |
 
 ## Setting it up
 
@@ -51,12 +69,22 @@ cd Photonic
 ./photonic ~/Pictures/YourPhotos
 ```
 
-`setup.sh` checks you have the right versions, installs everything **inside this
-folder**, and builds the interface. It touches nothing else on your system, and
-deleting the folder removes every trace. Expect a few minutes the first time.
+`setup.sh` checks the installed versions, creates a project-local Python virtual
+environment, installs the backend and frontend packages, and builds the
+interface. It does not install project dependencies system-wide. Expect a few
+minutes the first time.
 
-Your browser opens on its own. Next time, `./photonic` with no folder reopens
-whatever you had last.
+On macOS, the browser opens on its own. On other systems, open the localhost URL
+printed by the launcher. Next time, `./photonic` with no folder reopens whatever
+you had last.
+
+The launcher treats its port as dedicated and stops an existing listener before
+starting. It defaults to `8765`; choose a free alternative if that port belongs
+to another process:
+
+```bash
+PHOTONIC_PORT=8876 ./photonic ~/Pictures/YourPhotos
+```
 
 **If setup fails**, it tells you what to do. The one that catches people out is
 `rawpy`, which needs LibRaw:
@@ -68,20 +96,22 @@ sudo apt install libraw-dev  # Ubuntu/Debian
 
 Then run `./setup.sh` again.
 
-## Chat (optional)
+## Chat and privacy (optional)
 
-The chat box is the only part that talks to anything outside your machine, and
-it is entirely optional — every slider, mask, crop and export works without it.
+At runtime, the chat box is the only feature that talks to a remote service. It
+is entirely optional: every slider, mask, crop, rating and export works without
+it.
 
 It works by shelling out to the **Claude Code CLI** that you install and log
-into yourself. Photonic never sees your credentials and has no API key of its
-own. It sends one image — the photo you are looking at, at preview size — and
-gets back a list of slider values.
+into yourself. Photonic has no API key of its own. A request includes the
+preview-sized rendered image, your instruction, the current edit parameters and
+the photo/mask notes; the response is schema-validated and clamped before it is
+applied. Do not put sensitive information in notes if you plan to use chat.
 
-### Use your Claude subscription (no API key, no per-token billing)
+### Use your Claude subscription
 
-If you already pay for Claude Pro or Max, this is the option you want. The
-requests come out of the subscription you already have.
+If your Claude plan includes Claude Code, sign in with your Anthropic account.
+Usage remains subject to the limits and terms of that plan.
 
 ```bash
 npm install -g @anthropic-ai/claude-code
@@ -100,7 +130,8 @@ the environment variable and the CLI uses it automatically:
 export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-Add that line to your `~/.zshrc` (or `~/.bashrc`) to make it stick.
+Treat the key as a secret: do not commit it or paste it into screenshots. Use
+your normal secret-management workflow if you want it to persist.
 
 ### Which one am I actually using?
 
@@ -118,20 +149,20 @@ It prints JSON. Two fields answer the question:
 | `subscriptionType` | `pro` or `max` | absent |
 
 **An API key wins if one is set.** If `ANTHROPIC_API_KEY` exists in your
-environment, the CLI bills the API even when you are also logged in with a
-subscription — a quiet way to run up a bill you did not expect:
+environment, the CLI can bill API usage even when you are also logged in with a
+subscription. Check without printing the key itself:
 
 ```bash
-echo $ANTHROPIC_API_KEY     # prints nothing → you are on the subscription
-unset ANTHROPIC_API_KEY     # drop back to the subscription for this shell
+[[ -n "${ANTHROPIC_API_KEY:-}" ]] && echo "API key set" || echo "API key not set"
+unset ANTHROPIC_API_KEY     # use subscription auth for this shell
 ```
 
 ### What a request costs
 
-Each chat message is **one call to Claude Opus** carrying one preview-sized
-image. Photonic keeps it lean deliberately: the CLI runs in an empty temporary
-directory with MCP servers and project settings switched off, which costs
-roughly half what a default invocation would.
+Photonic defaults to the Claude Code `opus` model alias. Requests run in an
+empty temporary directory with project settings, project MCP servers and
+session persistence disabled. Cost and latency depend on the model and the
+authentication method configured in your CLI.
 
 To use a cheaper model, set:
 
@@ -187,9 +218,11 @@ The filter bar narrows the filmstrip to Picked / Rated / Edited / Rejected, and
 the arrow keys then step through only what is showing. Nothing is ever deleted;
 `reject` is only a marker.
 
-**Export** writes full-resolution JPEGs at quality 0.95 with all camera EXIF
-preserved, and never overwrites an existing file. Choose a scope — this photo,
-your ticks, picks, ★★★+, or everything — name a folder, and leave it. Tick
+**Export** writes full-resolution JPEGs at quality 0.95 and never overwrites an
+existing file. When a paired camera JPEG is present, Photonic copies its usable
+EXIF, drops its stale thumbnail and normalizes the orientation tag. Choose a
+scope — this photo, your ticks, picks, ★★★+, or everything — name a folder, and
+leave it. Tick
 **Separate by rating** and the run is filed as it goes into `5 stars`,
 `4 stars`, … `Unrated`, best first, so the folder you care about is finished and
 uploadable while the rest is still rendering.
@@ -204,9 +237,9 @@ uploadable while the rest is still rendering.
 | `C` | Crop, rotate and straighten |
 | `]` / `[` | Rotate right / left (90°, lossless) |
 | `←` `→` | Previous / next photo |
-| `⌘Z` / `⇧⌘Z` | Undo / redo |
+| `⌘/Ctrl+Z` / `⇧⌘/Ctrl+Shift+Z` | Undo / redo |
 | Double-click a slider | Reset it |
-| Cmd-click a thumbnail | Add to selection |
+| Cmd/Ctrl-click a thumbnail | Add to selection |
 
 ## Your files
 
@@ -223,18 +256,21 @@ YourPhotos/
   Exported/               ← your finished JPEGs
 ```
 
-Deleting `.photonic/` reverts every photo to untouched.
+Deleting `.photonic/` removes Photonic's edits, ratings, flags, notes, user
+recipes and caches. It does not remove originals or already exported JPEGs.
 
-Ratings are written to the standard `xmp:Rating` field, so other XMP-aware
-tools read them as ratings rather than as Photonic's private data. Render
-settings are Photonic's own JSON — deliberately **not** darktable's format,
-because darktable stores modules as version-specific binary blobs and a partial
-reimplementation would silently corrupt real edits. The two tools coexist
-without touching each other's work, but cannot read each other's edits.
+Ratings use the standard `xmp:Rating` field inside Photonic's sidecars. An
+XMP-aware tool can recognize the field if it reads those files, but many tools
+only auto-discover sidecars next to the original and will not scan
+`.photonic/edits/`. Render settings are Photonic's own JSON — deliberately
+**not** darktable's format, because darktable stores module settings as
+version-specific binary blobs. The two tools coexist without touching each
+other's work, but cannot read each other's edits.
 
 ## Speed
 
-Measured on an M2 with a 40MP Fujifilm RAF:
+Development measurements on an Apple M2 with a 40 MP Fujifilm RAF; they are
+reference figures, not cross-platform guarantees:
 
 | | |
 |---|---|
@@ -244,11 +280,9 @@ Measured on an M2 with a 40MP Fujifilm RAF:
 | Chat suggestion | ~12 s |
 | Export one photo | ~21 s |
 
-Opening a photo is dominated by the RAW decode, which cannot be made much
-faster — so Photonic pays it **once per photo, ever**. Each decode is cached to
-disk, and on opening a folder the rest is decoded in the background, nearest
-first. After that, any photo opens in ~40 ms in any order, including after a
-restart.
+A cold open is dominated by the RAW decode, so Photonic caches its proxy on
+disk. On opening a folder, a two-worker background queue decodes the remaining
+frames and prioritizes the visible filmstrip. Cached proxies survive restarts.
 
 The cache costs roughly 30 MB per photo. It lives in `.photonic/proxies/` and is
 safe to delete at any time.
@@ -256,16 +290,31 @@ safe to delete at any time.
 ## Running the tests
 
 ```bash
-cd backend && ../.venv/bin/python -m pytest ../tests    # 222 tests
-cd frontend && npm test                                 # 170 tests
+(cd backend && ../.venv/bin/python -m pytest ../tests)  # 226 tests
+(cd frontend && npm test)                               # 170 tests
 ```
+
+For frontend development, keep the API and Vite server in separate terminals:
+
+```bash
+# Terminal 1
+cd backend
+../.venv/bin/python -m photonic --folder ~/Pictures/YourPhotos
+
+# Terminal 2
+cd frontend
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. Vite proxies `/api` to the backend on port 8765.
+`npm run build` runs the TypeScript check and creates the production bundle.
 
 ## How it works
 
-One GPU pipeline renders both the preview and the export, so what you see is
-what you get. Four fragment-shader passes — point operations, two blur passes,
-then a finish pass for sharpening, grain and vignette — run over a linear
-scene-referred float16 copy of the photo.
+One set of GPU shaders renders both the preview and the export. Four fragment-
+shader passes — point operations, two blur passes, then a finish pass for
+sharpening, grain and vignette — run over a linear scene-referred float16 copy
+of the photo.
 
 The preview works on a 2400px proxy decoded once and cached. Export re-renders
 the same shader over the full-resolution image in 1024px tiles with a 128px
@@ -273,6 +322,20 @@ halo, so neighbourhood effects match at the seams, then crops out of the
 finished full-size frame.
 
 More detail in [docs/DESIGN.md](docs/DESIGN.md).
+
+### Supported input
+
+The catalog scans one folder (non-recursively) and recognizes RAF, CR2, CR3,
+NEF, ARW, DNG, ORF, RW2, JPG and JPEG files. Real-camera testing documented in
+this repository is on Fujifilm X-T50 X-Trans files; support for any listed RAW
+extension still depends on the LibRaw build and the specific camera.
+
+### Local security boundary
+
+The launcher binds the API to `127.0.0.1` by default. It has no authentication
+and is designed for a single user on a trusted machine; do not expose it to a
+LAN or the public internet. Export paths are restricted to at most two directory
+segments inside the selected photo folder.
 
 ## Known gaps
 
@@ -282,8 +345,9 @@ More detail in [docs/DESIGN.md](docs/DESIGN.md).
   midpoint edge handles.
 - **Zooming past 100%** magnifies the 2400px proxy, so fine detail goes soft on
   screen. The exported file is unaffected.
-- **Tested against Fujifilm X-Trans** (X-T50) and generic Bayer sensors. Other
-  cameras should work through LibRaw but have not been tried.
+- **Camera coverage** is currently limited. The automated suite uses synthetic
+  JPEG fixtures and mocks for most decode boundaries; real-camera verification
+  documented in the project history is on Fujifilm X-T50 RAF files.
 
 ## Licence
 

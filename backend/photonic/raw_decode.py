@@ -3,7 +3,7 @@
 Two decode paths share one set of colour settings so the proxy and the export
 agree on tone and colour:
 
-  * `decode_proxy`  — full demosaic, downscaled to 2400px. ~1.9 s on a 40MP RAF.
+  * `decode_proxy`  — full demosaic, downscaled to 2400px. ~2.4 s on a 40 MP RAF.
   * `decode_full`   — full AHD demosaic. ~16.5 s, used only at export time.
 
 Both return linear (gamma 1.0) data with camera white balance applied and

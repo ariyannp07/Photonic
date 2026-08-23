@@ -1,15 +1,20 @@
 # Photonic — Design
 
-A local, non-destructive RAW photo editor. darktable's editing model underneath,
-a Lightroom-style surface on top, plus an in-app chat that moves the sliders for you.
+A local, non-destructive RAW photo editor with its own WebGL2 rendering pipeline,
+a Lightroom-inspired control surface, and an optional in-app assistant that
+proposes slider and mask changes.
 
-Built for Fujifilm X-T50 RAF files (40MP X-Trans), but format-agnostic via LibRaw.
+Built and measured primarily with 40 MP Fujifilm X-T50 RAF files. Decoding is
+LibRaw-backed, while the catalog explicitly recognizes RAF, CR2, CR3, NEF, ARW,
+DNG, ORF and RW2 RAW files plus JPEGs.
 
 ## Principles
 
-1. **The original is never modified.** Edits live in XMP sidecars beside the file.
-2. **One renderer.** The preview you tune and the file you export run the *same*
-   GLSL. WYSIWYG is guaranteed by construction, not by discipline.
+1. **The original is never modified.** Edits live in namespaced XMP sidecars
+   under `.photonic/edits/` in the selected photo folder.
+2. **One edit pipeline.** Preview and export run the same GLSL passes. Their
+   demosaicing differs for performance, but sharing the adjustment code prevents
+   two independent renderers from drifting apart.
 3. **Your eye stays in the loop.** Chat proposes visible slider moves you can undo;
    it never silently finishes a photo for you.
 4. **Local editing is first-class.** Global sliders alone cannot produce an
@@ -17,12 +22,13 @@ Built for Fujifilm X-T50 RAF files (40MP X-Trans), but format-agnostic via LibRa
 
 ## Performance budget
 
-Measured on the target machine (Apple M2, 16 GB) with a 40MP RAF:
+Development measurements on the target machine (Apple M2, 16 GB) with a 40 MP
+RAF; these are reference figures rather than cross-platform guarantees:
 
 | Operation | Measured | Role |
 |---|---|---|
 | Embedded JPEG thumbnail | 0.01 s | Filmstrip |
-| Half-size linear decode → 2400px proxy | 1.29 s | Open an image |
+| Full-frame linear demosaic → 2400px proxy | ~2.4 s | Cold image open |
 | Slider drag (GPU) | ~2 ms | Real-time editing |
 | Full-res AHD decode | 16.5 s | Export only |
 
@@ -34,7 +40,7 @@ Measured on the target machine (Apple M2, 16 GB) with a 40MP RAF:
 │                    │                        │
 │                    ▼                        │
 │           WebGL2 Renderer  ◀── proxy tex    │
-│           (3-pass GLSL)                     │
+│           (4-pass GLSL)                     │
 │                    │                        │
 │         preview ◀──┴──▶ tiled full-res      │
 └────────────────────┬────────────────────────┘
@@ -169,14 +175,16 @@ with no change.
 
 ### Export
 
-Full-res linear decode is cached server-side and served as **1024px tiles with a
-128px halo** (the halo feeds the neighbourhood-dependent blur/sharpen passes).
+The full-resolution linear decode is cached in memory for the current export and
+served as **1024px tiles with a 128px halo** (the halo feeds the
+neighbourhood-dependent blur/sharpen passes).
 128 rather than 64 because clarity's blur reaches ~32px on the 2400px proxy,
 which scales to ~103px on a 40MP frame — a 64px halo would have shown a visible
 grid in the exported file.
 The browser renders each tile through the same shader, assembles a full-size
-canvas, and encodes JPEG q95. The backend writes it to `Exported/` and copies
-EXIF from the camera JPEG.
+canvas, and encodes JPEG q95. The backend writes it to `Exported/`; when a
+paired camera JPEG exists, it copies usable EXIF while dropping the stale
+thumbnail and normalizing orientation.
 
 Tiling is unconditional. A single 40MP RGBA16F texture is 321 MB, which is too
 tight alongside browser overhead on a 16 GB unified-memory machine.
@@ -207,10 +215,9 @@ adjacent image UVs.
 
 ## Caching, and why browsing feels instant
 
-A cold X-Trans decode is ~1.7 s and that is close to the floor. Prefetching the
-neighbouring frames fixes stepping forward through a shoot, but not clicking
-around the filmstrip — which is how culling actually works, and where the
-complaint came from.
+A cold X-Trans proxy decode is about 2.4 s on the target machine. Prefetching
+only neighbouring frames helps when stepping forward through a shoot, but not
+when clicking around the filmstrip — which is how culling actually works.
 
 The fix is to pay the decode **once per photo, ever**, across three tiers:
 
@@ -218,17 +225,17 @@ The fix is to pay the decode **once per photo, ever**, across three tiers:
 |---|---|---|
 | Memory LRU (16) | instant | this session |
 | Disk (`.photonic/proxies/`) | ~40 ms | survives restarts |
-| Decode | ~1.7 s | first sight of a photo only |
+| Decode | ~2.4 s on the target machine | first sight of a photo only |
 
 On top of that, a background `Warmer` decodes the whole folder with two workers,
 and the filmstrip reports which frames are scrolled into view (via
 `IntersectionObserver`, debounced) so those jump the queue. What is on screen is
 the best available prediction of what will be clicked next.
 
-Measured on the 111-frame Istanbul folder: ~75 s to warm completely, after which
-random-access opens average **38 ms** (max 43), and **37 ms after restarting the
-process**. Before, any photo outside the three prefetched neighbours cost the
-full ~1700 ms.
+In the original 111-frame cache benchmark, random-access opens from the disk
+cache averaged **38 ms** (max 43), and **37 ms after restarting the process**.
+The proxy decoder has since traded a slower cold decode for better detail, so the
+old full-folder warm time is no longer quoted.
 
 Two workers, not more: warming must never slow down the photo the user just
 clicked, and that request is served on its own thread.
@@ -248,7 +255,9 @@ onto every frame — silently destroying a cull. `Sidecar` wraps the two, and
 `save_edit` / `save_rating` each preserve the other half.
 
 The rating goes in the standard `xmp:Rating` attribute rather than inside
-Photonic's JSON blob, so other XMP-aware tools read it as a rating.
+Photonic's JSON blob. XMP-aware software can recognize the field if it reads the
+sidecar, although tools that only scan beside the original will not discover
+files under `.photonic/edits/` automatically.
 
 `reject` marks a frame; it never deletes anything. Rejected frames are excluded
 from the star-threshold and "Everything" export scopes — a later decision to cut
@@ -260,12 +269,11 @@ shoot, and clearing one photo's adjustments should not quietly discard that.
 
 ## Crop
 
-Cropping a 40MP frame should behave like the sensor headroom it is: take a third
+Cropping a 40 MP frame should behave like the sensor headroom it is: take a third
 of the width and you should still get a real 2636px file, not an upscaled
-preview. So the crop is applied **after** the full-resolution render — the tiled
-pipeline reconstructs the whole frame at native resolution, and the crop is
-copied out of it. Every output pixel is a sensor pixel, and nothing is resampled
-unless the frame is straightened.
+preview. So the crop is applied **after** the required full-resolution tiles are
+rendered at native resolution. Every output pixel comes from the source
+resolution, and nothing is resampled unless the frame is straightened.
 
 Measured on DSCF0443 (7752×5178): a crop to 34% of the width yields 2636×1761,
 4.6 MP, resolving individual minarets and street lamps.
@@ -284,10 +292,11 @@ above that skips 36 of 48 tiles and roughly halves the export time.
 
 ### Known limitation
 
-The proxy uses half-size linear demosaic; export uses full AHD. Fine detail and
-sharpening therefore render slightly differently between preview and final —
-the same tradeoff darktable's own preview makes. Tone and colour are identical.
-Sharpen/denoise radii scale with resolution to keep the two close.
+The proxy uses a full-frame, fast linear demosaic followed by a 2400px Lanczos
+downscale; export uses full-resolution AHD. Fine detail and sharpening therefore
+render slightly differently between preview and final. Tone and colour pass
+through the same shaders, and sharpen/denoise radii scale with resolution to
+keep the two close.
 
 ## Storage
 
@@ -297,12 +306,12 @@ Sharpen/denoise radii scale with resolution to keep the two close.
   DSCF0452.JPG                      ← camera JPEG, reference only
   DSCF0452.RAF.xmp                  ← darktable's sidecar, NEVER touched
   .photonic/
-    edits/DSCF0452.RAF.xmp          ← Photonic's sidecar (own namespace)
-    proxies/<sha1>.f16              ← content-hashed proxy cache
+    edits/DSCF0452.xmp              ← Photonic's sidecar (own namespace)
+    proxies/<sha1>-v<version>.npy   ← keyed, versioned proxy cache
     thumbs/<sha1>.jpg
     recipes/*.json
   Exported/
-    DSCF0452.jpg                    ← full-res output, EXIF preserved
+    DSCF0452.jpg                    ← full-res output; paired-JPEG EXIF copied when available
 ```
 
 Photonic writes valid XMP under its own `photonic:` namespace, in its own
@@ -313,20 +322,27 @@ a partial reimplementation would silently corrupt real edits.
 ## Chat
 
 The backend invokes the locally authenticated `claude` CLI in headless mode
-(`claude -p --output-format json`) with a 512px preview and the current
-parameters. It returns a JSON parameter *diff*, which is schema-validated and
-clamped to slider ranges before being applied. The sliders visibly move, and one
-undo reverts the whole suggestion.
+(`claude -p --output-format json`) with the current rendered preview, request,
+parameters and saved notes. The CLI runs in an empty temporary directory with
+project MCP servers, project settings and session persistence disabled. It
+returns a JSON parameter *diff*, which is schema-validated and clamped to slider
+ranges before being applied. The sliders visibly move, and one undo reverts the
+whole suggestion.
 
 CLI output is treated strictly as data — parsed, validated, clamped, never
 executed.
 
 ## Testing
 
-- **pytest** — catalog pairing, proxy cache hashing, XMP round-trip, parameter
-  validation and clamping, chat response parsing (CLI mocked), export writer.
-- **vitest** — edit-state immutability, undo/redo, recipe application,
-  exposure-matching maths.
-- **Playwright** — real Chromium WebGL. Renders a synthetic gradient through the
-  actual pipeline and asserts output pixels against golden values, so the shader
-  itself is covered rather than only the UI around it.
+- **pytest (226 tests)** — API routes, catalog pairing, cache behavior, XMP
+  round-trips, crop/orientation, parameter validation, mocked chat parsing,
+  recipes, ratings, safe export destinations and the export writer.
+- **vitest (170 tests)** — edit-state immutability, undo/redo, crop/rotation/
+  straighten geometry, tiled-export placement, recipe/export selection and tone
+  analysis.
+
+The automated suite does not currently launch a real browser or execute the
+GLSL on a physical GPU, and its image fixtures are synthetic JPEGs rather than
+committed RAW files. Shader source contracts, decode boundaries and render
+geometry have unit coverage, while real RAW decoding and final visual output
+are still verified manually on the target machine.

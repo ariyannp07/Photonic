@@ -1,8 +1,9 @@
 """Background decoding, so a folder becomes instant to browse.
 
-Opening a photo for the first time costs ~1.7 s of RAW decode. Prefetching only
-the neighbours helps when stepping forward through a shoot, but not when
-clicking around the filmstrip — which is how culling actually works.
+Opening a photo for the first time costs ~2.4 s of RAW decode on the target
+machine. Prefetching only the neighbours helps when stepping forward through a
+shoot, but not when clicking around the filmstrip — which is how culling
+actually works.
 
 So the whole folder is decoded in the background and written to the disk cache,
 and the UI reports which photos are on screen so those jump the queue. The

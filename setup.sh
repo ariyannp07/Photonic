@@ -61,7 +61,7 @@ if command -v claude >/dev/null 2>&1; then
   CLAUDE_READY=1
 else
   warn "Claude Code CLI not found — everything works except the chat box."
-  warn "  To add it later:  npm install -g @anthropic-ai/claude-code && claude login"
+  warn "  To add it later:  npm install -g @anthropic-ai/claude-code && claude auth login"
 fi
 
 # ------------------------------------------------------------------- install
